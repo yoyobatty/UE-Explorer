@@ -14,6 +14,7 @@ namespace UEExplorer.UI.Dialogs
 		public PropertiesDialog()
 		{
 			InitializeComponent();
+			Themes.Theme.Apply( this );
 		}
 	}
 }

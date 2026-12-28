@@ -16,6 +16,7 @@ namespace UEExplorer.UI.Forms
         private HexViewerForm()
         {
             InitializeComponent();
+            Themes.Theme.Apply( this );
 
             editToolStripMenuItem.Enabled = false;
 

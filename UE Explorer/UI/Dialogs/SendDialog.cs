@@ -7,6 +7,7 @@ namespace UEExplorer.UI.Dialogs
 		public SendDialog()
 		{
 			InitializeComponent();
+			Themes.Theme.Apply( this );
 		}
 	}
 }

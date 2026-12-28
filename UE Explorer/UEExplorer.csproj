@@ -50,16 +50,18 @@
     <TargetZone>Internet</TargetZone>
     <IsPublishable>False</IsPublishable>
     <PlatformTarget>AnyCPU</PlatformTarget>
-    <Title>UE Explorer</Title>
-    <Version>$(VersionPrefix)1.6.2</Version>
+    <Title>UE Explorer (yoyobatty fork)</Title>
+    <Version>$(VersionPrefix)1.6.2.1</Version>
     <Authors>EliotVU</Authors>
     <Copyright>© 2009-2026 Eliot van Uytfanghe. All rights reserved.</Copyright>
     <Description>An easy-to-use browser and decompiler for Unreal Engine packages (.upk, .u).</Description>
     <PackageIcon />
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <RepositoryUrl>https://github.com/UE-Explorer/UE-Explorer</RepositoryUrl>
+    <RepositoryUrl>https://github.com/yoyobatty/UE-Explorer</RepositoryUrl>
     <PackageProjectUrl>https://eliotvu.com/portfolio/view/21/ue-explorer</PackageProjectUrl>
     <Product>$(Title)</Product>
+    <!-- The settings folder is named after the version, a commit hash in it would give every build new settings. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyName>$(MSBuildProjectName)</AssemblyName>
     <NeutralLanguage>en</NeutralLanguage>
     <PackageLicenseFile>LICENSE.md</PackageLicenseFile>

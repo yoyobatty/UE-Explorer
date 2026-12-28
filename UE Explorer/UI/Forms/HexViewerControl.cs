@@ -14,6 +14,7 @@ using System.Windows.Forms;
 using System.Xml;
 using System.Xml.Serialization;
 using UEExplorer.UI.Dialogs;
+using UEExplorer.UI.Themes;
 using UELib.Branch;
 using UELib.Core;
 using UELib.UnrealScript;
@@ -769,13 +770,13 @@ namespace UEExplorer.UI.Forms
 
         private readonly Brush _ForeBrush;
         private readonly SolidBrush _BorderBrush = new(Color.FromArgb(237, 237, 237));
-        private readonly SolidBrush _UnderlineBrush = new(Color.FromArgb(0x55EDEDED));
-        private readonly SolidBrush _EvenBrush = new(Color.FromArgb(80, 80, 80));
+        private readonly SolidBrush _UnderlineBrush = new(Theme.Pick(Color.FromArgb(0x55EDEDED), Theme.DarkBorder));
+        private readonly SolidBrush _EvenBrush = new(Theme.Pick(Color.FromArgb(80, 80, 80), Color.FromArgb(200, 200, 200)));
         private readonly SolidBrush _EvenLitBrush = new(Color.FromArgb(112, 32, 32));
         private readonly SolidBrush _OddBrush = new(Color.FromArgb(150, 150, 150));
         private readonly SolidBrush _OddLitBrush = new(Color.FromArgb(182, 102, 102));
         private readonly SolidBrush _OffsetBrush = new(Color.FromArgb(160, 160, 160));
-        private readonly SolidBrush _SelectedBrush = new(Color.FromArgb(unchecked((int)0xFF0000FF)));
+        private readonly SolidBrush _SelectedBrush = new(Theme.Pick(Color.FromArgb(unchecked((int)0xFF0000FF)), Color.FromArgb(86, 156, 214)));
         private readonly SolidBrush _HoveredBrush = new(Color.FromArgb(unchecked((int)0x880088FF)));
         private readonly SolidBrush _HoveredFieldBrush = new(Color.FromArgb(unchecked((int)0x88000000)));
 
@@ -811,7 +812,7 @@ namespace UEExplorer.UI.Forms
 
             TextRenderer.DrawText(g, text, CellFont,
                 new Point((int)addressColumnOffset, (int)ColumnMargin),
-                SystemColors.ControlText,
+                Theme.Text,
                 TextFormatFlags.NoClipping
             );
             g.DrawLine(_UnderlinePen,
@@ -924,7 +925,7 @@ namespace UEExplorer.UI.Forms
                     {
                         int byteIndex = offset + cellIndex;
                         var cellTextColor = cellIndex % 4 == 0
-                            ? SystemColors.ControlText
+                            ? Theme.Text
                             : textBrush.Color;
                         string cellText = HexTable[Buffer[byteIndex]];
 
@@ -1096,17 +1097,17 @@ namespace UEExplorer.UI.Forms
                         {
                             case 0x09:
                                 drawnChar = "\\t";
-                                charColor = SystemColors.ControlLight;
+                                charColor = Theme.FaintText;
                                 break;
 
                             case 0x0A:
                                 drawnChar = "\\n";
-                                charColor = SystemColors.ControlLight;
+                                charColor = Theme.FaintText;
                                 break;
 
                             case 0x0D:
                                 drawnChar = "\\r";
-                                charColor = SystemColors.ControlLight;
+                                charColor = Theme.FaintText;
                                 break;
 
                             default:

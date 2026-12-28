@@ -1,5 +1,16 @@
 #
 
+## 1.6.2.1 (yoyobatty fork)
+
+* Arrays, inline objects and native names no longer go missing in UE1 and UE2 packages, it looks them up in the other packages of the game.
+* Added a dark mode (Tools > Dark Mode).
+* Added Tools > Show Decompiler Notes, for the `// End:0x44` comments. They are off by default.
+* Exporting the original scripts adds the defaultproperties.
+* The command line export loads the natives table before the package, and `-silent` closes the program after the export is done.
+* Checking for updates opens the releases of this fork, and crash reports go to its issues page.
+
+* Updated to our fork of UELib
+
 ## 1.6.2
 
 * Updated to UELib 1.13.0 from 1.12.1

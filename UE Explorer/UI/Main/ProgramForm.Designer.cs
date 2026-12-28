@@ -419,7 +419,6 @@ namespace UEExplorer.UI
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.OnClosing);
             this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(this.OnClosed);
             this.Load += new System.EventHandler(this.ProgramForm_Load);
-            this.Shown += new System.EventHandler(this.ProgramForm_Shown);
             this.DragDrop += new System.Windows.Forms.DragEventHandler(this.ProgramForm_DragDrop);
             this.DragEnter += new System.Windows.Forms.DragEventHandler(this.ProgramForm_DragEnter);
             this.DragOver += new System.Windows.Forms.DragEventHandler(this.ProgramForm_DragOver);

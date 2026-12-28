@@ -188,6 +188,7 @@ namespace UEExplorer
             Contract.Assert(Options != null);
 
             UnrealConfig.SuppressComments = Options.bSuppressComments;
+            UnrealConfig.ShowDecompilerNotes = Options.bShowDecompilerNotes;
             UnrealConfig.PreBeginBracket = ParseFormatOption(Options.PreBeginBracket);
             UnrealConfig.PreEndBracket = ParseFormatOption(Options.PreEndBracket);
             if (Options.VariableTypes == null || Options.VariableTypes.Count == 0)
@@ -292,6 +293,8 @@ namespace UEExplorer
 #else
             "https://eliotvu.com/";
 #endif
+
+        internal const string Fork_URL = "https://github.com/yoyobatty/UE-Explorer/";
 
         internal const string Donate_URL = WEBSITE_URL + "donate.html";
 

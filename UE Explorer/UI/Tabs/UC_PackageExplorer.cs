@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Storm.TabControl;
 using UEExplorer.Properties;
+using UEExplorer.UI.Themes;
 using UEExplorer.UI.Forms;
 using UEExplorer.UI.Nodes;
 
@@ -52,24 +53,9 @@ namespace UEExplorer.UI.Tabs
             _FindInDocumentShortcutKeys = (Keys)resources.GetObject("findInDocumentToolStripMenuItem.ShortcutKeys");
         }
 
-        [DllImport("UxTheme.dll", CharSet = CharSet.Unicode)]
-        internal static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string? pszSubIdList);
-
         private void UC_PackageExplorer_Load(object sender, EventArgs e)
         {
             splitContainer1.SplitterDistance = Settings.Default.PackageExplorer_SplitterDistance;
-
-            var langPath = Path.Combine(Application.StartupPath, "Config", "UnrealScript.xshd");
-            if (File.Exists(langPath))
-            {
-                using (var stream = new System.Xml.XmlTextReader(langPath))
-                {
-                    TextEditorPanel.TextEditor.SyntaxHighlighting = ICSharpCode.AvalonEdit.Highlighting.Xshd.HighlightingLoader.Load(
-                        stream,
-                        ICSharpCode.AvalonEdit.Highlighting.HighlightingManager.Instance
-                    );
-                }
-            }
 
             TextEditorPanel.searchWiki.Click += SearchWiki_Click;
             TextEditorPanel.searchDocument.Click += SearchDocument_Click;
@@ -79,11 +65,11 @@ namespace UEExplorer.UI.Tabs
             TextEditorPanel.copy.Click += Copy_Click;
             _State = Program.Options.GetState( FileName );
 
-            SetWindowTheme(TreeView_Classes.Handle, "Explorer", null);
-            SetWindowTheme(TreeView_Content.Handle, "Explorer", null);
-            SetWindowTheme(TreeView_Deps.Handle, "Explorer", null);
-            SetWindowTheme(TreeView_Imports.Handle, "Explorer", null);
-            SetWindowTheme(TreeView_Exports.Handle, "Explorer", null);
+            Theme.SetExplorerTheme(TreeView_Classes);
+            Theme.SetExplorerTheme(TreeView_Content);
+            Theme.SetExplorerTheme(TreeView_Deps);
+            Theme.SetExplorerTheme(TreeView_Imports);
+            Theme.SetExplorerTheme(TreeView_Exports);
         }
 
         void Copy_Click( object sender, System.Windows.RoutedEventArgs e )
@@ -248,14 +234,7 @@ namespace UEExplorer.UI.Tabs
                 throw new UnrealException(e.Message, e);
             }
 
-            string ntlPath = Path.Combine(Application.StartupPath, "Native Tables",
-                Program.Options.NTLPath + NativesTablePackage.Extension);
-            if (File.Exists(ntlPath))
-            {
-                using var ntlFileStream = File.Open(ntlPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                _UnrealPackage.NTLPackage = new NativesTablePackage();
-                _UnrealPackage.NTLPackage.Deserialize(ntlFileStream);
-            }
+            _UnrealPackage.PrepareForDecompiling();
 
             InitializeMetaInfo();
             InitializePackage();
@@ -1536,7 +1515,7 @@ namespace UEExplorer.UI.Tabs
                         if( str != null && str.ScriptText != null )
                         {
                             SetContentTitle( str.ScriptText.GetOuterGroup() );
-                            SetContentText( str.ScriptText, str.ScriptText.Decompile() );
+                            SetContentText( str.ScriptText, str.GetSourceText() );
                         }
                         break;
                     }
@@ -2170,21 +2149,30 @@ namespace UEExplorer.UI.Tabs
             ReloadPackage();
         }
 
-        private readonly Pen _BorderPen = new Pen( Color.FromArgb( 237, 237, 237 ) );
-        private readonly Pen _LinePen = new Pen( Color.White );
+        private readonly Pen _BorderPen = new Pen( Theme.Border );
+        private readonly Pen _LinePen = new Pen( Theme.Field );
+
+        private void UpdatePens()
+        {
+            _BorderPen.Color = Theme.Border;
+            _LinePen.Color = Theme.Field;
+        }
 
         private void Panel4_Paint( object sender, PaintEventArgs e )
         {
+            UpdatePens();
             e.Graphics.DrawRectangle( _BorderPen, 0, 0, panel4.Width-1, panel4.Height-1 );
         }
 
         private void Panel1_Paint( object sender, PaintEventArgs e )
         {
+            UpdatePens();
             e.Graphics.DrawRectangle( _BorderPen, 0, 0, panel1.Width-1, panel1.Height-1 );
         }
 
         private void ToolStripSeparator1_Paint( object sender, PaintEventArgs e )
         {
+            UpdatePens();
             e.Graphics.FillRectangle( _LinePen.Brush, 2, 0, panel1.Width-4, panel1.Height );
             e.Graphics.DrawLine( _BorderPen, e.ClipRectangle.Left, e.ClipRectangle.Top, e.ClipRectangle.Left, e.ClipRectangle.Bottom );
             e.Graphics.DrawLine( _BorderPen, e.ClipRectangle.Right-1, e.ClipRectangle.Top, e.ClipRectangle.Right-1, e.ClipRectangle.Bottom );
@@ -2192,6 +2180,7 @@ namespace UEExplorer.UI.Tabs
 
         private void ToolStrip_Content_Paint( object sender, PaintEventArgs e )
         {
+            UpdatePens();
             e.Graphics.DrawRectangle( _BorderPen, 0, 0, ((Control)sender).Width-1, panel1.Height-1 );
         }
 

@@ -10,6 +10,7 @@ namespace UEExplorer.UI.Forms
         public ColorGeneratorForm()
         {
             InitializeComponent();
+            Themes.Theme.Apply( this );
         }
 
         private void PickColorCodeButton_Click( object sender, EventArgs e )

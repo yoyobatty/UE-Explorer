@@ -13,6 +13,7 @@ namespace UEExplorer.UI.Dialogs
 		public AboutDialog()
 		{	
 			InitializeComponent();
+			Themes.Theme.Apply( this );
 			Text += " " + Application.ProductName;
 		}	
 

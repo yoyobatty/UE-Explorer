@@ -12,7 +12,11 @@ namespace UEExplorer.UI.Dialogs
         public UName DefaultNameReference;
         public UnrealPackage Linker;
 
-        public NameReferenceInputDialog() => InitializeComponent();
+        public NameReferenceInputDialog()
+        {
+            InitializeComponent();
+            Themes.Theme.Apply( this );
+        }
 
         public UNameTableItem InputNameItem => (UNameTableItem)inputComboBox.SelectedItem;
 

@@ -11,7 +11,8 @@ namespace UEExplorer.UI.Dialogs
 
 		public FindDialog()
 		{
-			InitializeComponent();	
+			InitializeComponent();
+			Themes.Theme.Apply( this );	
 		}
 
 		public FindDialog( TextEditorPanel editor )
@@ -19,6 +20,7 @@ namespace UEExplorer.UI.Dialogs
 			_Editor = editor;
 
 			InitializeComponent();
+			Themes.Theme.Apply( this );
 		}
 
 		private void Find_Click( object sender, EventArgs e )

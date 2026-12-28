@@ -39,6 +39,7 @@ namespace UEExplorer.UI.Main
                 return;		
             }
 
+            var closeWhenDone = false;
             var options = Program.ParseArguments( args );
             foreach( var option in options )
             {
@@ -51,7 +52,6 @@ namespace UEExplorer.UI.Main
                     secondary = doubleOption[1];
                 }
 
-                var closeWhenDone = false;
                 switch( primary )
                 {
                     case "silent":
@@ -76,14 +76,18 @@ namespace UEExplorer.UI.Main
 
                             default:
                                 Console.WriteLine( Resources.UNRECOGNIZED_EXPORT_TYPE, secondary );
-                                return;
+                                continue;
                         }
 
                         try
                         {
                             Console.WriteLine( Resources.EXPORTING_PACKAGE, filePath );
-                            using( var package = UnrealLoader.LoadFullPackage( filePath ) )
+                            using( var package = UnrealLoader.LoadPackage( filePath ) )
                             { 
+                                Program.LoadConfig();
+                                package.PrepareForDecompiling();
+                                package.InitializePackage();
+
                                 var exportPath = package.ExportPackageClasses( shouldExportScripts );
                                 Console.WriteLine( Resources.PACKAGE_EXPORTED_TO, exportPath );
                             }
@@ -99,11 +103,11 @@ namespace UEExplorer.UI.Main
                         Console.WriteLine( Resources.UNRECOGNIZED_COMMANDLINE_OPTION, primary );
                         break;   
                 }
+            }
 
-                if( closeWhenDone )
-                {
-                    Close();
-                }
+            if( closeWhenDone )
+            {
+                Close();
             }
         }
     }

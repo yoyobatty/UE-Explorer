@@ -25,10 +25,16 @@ namespace UEExplorer
 
         #region DECOMPILER
         public bool bSuppressComments;
+        public bool bShowDecompilerNotes;
         public string PreBeginBracket = "%NEWLINE%%TABS%";
         public string PreEndBracket = "%NEWLINE%%TABS%";
         public int Indention = 4;
         public List<string> VariableTypes;
+        #endregion
+
+        #region UI
+        /// Follows the setting of Windows if it's not set.
+        public bool? DarkMode;
         #endregion
 
         #region THIRDPARY

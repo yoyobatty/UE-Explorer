@@ -7,7 +7,7 @@ using Microsoft.Win32;
 using Storm.TabControl;
 using UEExplorer.Properties;
 using UEExplorer.UI.Forms;
-using AutoUpdaterDotNET;
+using UEExplorer.UI.Themes;
 using OpenFileDialog = System.Windows.Forms.OpenFileDialog;
 
 namespace UEExplorer.UI
@@ -19,7 +19,6 @@ namespace UEExplorer.UI
 
     public partial class ProgramForm : Form
     {
-        private const string AppKey = "EliotVU";
         public TabsCollection Tabs;
 
         internal ProgramForm()
@@ -59,11 +58,38 @@ namespace UEExplorer.UI
             ProgressStatus.Status = progressStatusLabel;
             ProgressStatus.Loading = loadingProgressBar;
 
+            Text = Application.ProductName;
+
             nativeTableDropDownButton.Text = Program.Options.NTLPath;
             platformMenuItem.Text = Program.Options.Platform;
+
+            AddToolsOption("&Dark Mode", Theme.IsDark, isChecked =>
+            {
+                Program.Options.DarkMode = isChecked;
+                Theme.Switch(isChecked);
+            });
+            AddToolsOption("Show Decompiler &Notes", Program.Options.bShowDecompilerNotes, isChecked =>
+            {
+                Program.Options.bShowDecompilerNotes = isChecked;
+                UnrealConfig.ShowDecompilerNotes = isChecked;
+            }).ToolTipText = "Adds comments with the position in the bytecode, e.g. // End:0x00";
+            Theme.Apply(this);
 #if DEBUG
             cacheExtractorMenuItem.Enabled = true;
 #endif
+        }
+
+        private ToolStripMenuItem AddToolsOption(string text, bool isChecked, Action<bool> onChanged)
+        {
+            var item = new ToolStripMenuItem(text) { Checked = isChecked, CheckOnClick = true };
+            item.CheckedChanged += (_, _) =>
+            {
+                onChanged(item.Checked);
+                Program.SaveConfig();
+            };
+            toolsMenuItem.DropDownItems.Add(item);
+
+            return item;
         }
 
         private void PushRecentOpenedFile(string filePath)
@@ -81,7 +107,11 @@ namespace UEExplorer.UI
             UserHistory.Default.Save();
         }
 
-        private void InitializeConfig() => Program.LoadConfig();
+        private void InitializeConfig()
+        {
+            Program.LoadConfig();
+            Theme.Initialize(Program.Options.DarkMode ?? Theme.IsWindowsDark());
+        }
 
         private void InitializeExtensions()
         {
@@ -206,23 +236,10 @@ namespace UEExplorer.UI
 
         private void DonateMenuItem_Click(object sender, EventArgs e) => Process.Start(Program.Donate_URL);
 
-        private void CheckForUpdates()
-        {
-            Console.WriteLine(Resources.CHECKING_FOR_UPDATES_LOG, Version);
-            AutoUpdater.Start(string.Format(Program.UPDATE_URL, Version));
-        }
-
         private void CheckForUpdatesMenuItem_Click(object sender, EventArgs e)
         {
-            var softKey = Registry.CurrentUser.OpenSubKey("Software", true);
-            var appKey = softKey?.OpenSubKey(AppKey);
-            if (appKey != null)
-            {
-                softKey.DeleteSubKeyTree(AppKey);
-            }
-
-            AutoUpdater.Mandatory = true;
-            CheckForUpdates();
+            // The updater of the original would replace this version with the original one.
+            Process.Start(Program.Fork_URL + "releases");
         }
 
         private void OptionsMenuItem_Click(object sender, EventArgs e) =>
@@ -289,7 +306,7 @@ namespace UEExplorer.UI
         }
 
         private void ReportAnIssue(object sender, EventArgs e) =>
-            Process.Start("https://github.com/UE-Explorer/UE-Explorer/issues");
+            Process.Start(Program.Fork_URL + "issues");
 
         private void AboutMenuItem_Click(object sender, EventArgs e)
         {
@@ -340,8 +357,6 @@ namespace UEExplorer.UI
         }
 
         private void ExitMenuItem_Click(object sender, EventArgs e) => Application.Exit();
-
-        private void ProgramForm_Shown(object sender, EventArgs e) => CheckForUpdates();
 
         private void ToggleFilesAssociationMenuItem_Click(object sender, EventArgs e)
         {

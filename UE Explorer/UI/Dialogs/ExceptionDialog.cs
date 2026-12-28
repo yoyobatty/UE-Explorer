@@ -1,8 +1,6 @@
 ﻿using System;
-using System.Net;
-using System.Web;
+using System.Diagnostics;
 using System.Windows.Forms;
-using Eliot.Utilities.Net;
 using UEExplorer.Properties;
 
 namespace UEExplorer.UI.Dialogs
@@ -12,6 +10,7 @@ namespace UEExplorer.UI.Dialogs
         private ExceptionDialog()
         {
             InitializeComponent();
+            Themes.Theme.Apply( this );
         }
 
         public static void Show( string error, Exception exception )
@@ -39,34 +38,12 @@ namespace UEExplorer.UI.Dialogs
 
         private void SendReport()
         {
-            using( var sendDialog = new SendDialog() )
-            {
-                if( sendDialog.ShowDialog() == DialogResult.OK )
-                {
-                    var logData = " exception:\r\n<code>" 
-                        + ExceptionMessage.Text + "</code>\r\n\r\nStack:\r\n<code>" 
-                        + ExceptionStack.Text;
- 
-                    var postData = "data[reports][log]=" + HttpUtility.UrlEncode(logData)
-                        + "&data[reports][title]=" + HttpUtility.UrlEncode(ExceptionError.Text)
-                        + "&data[reports][description]=" + HttpUtility.UrlEncode(sendDialog.InfoText.Text)
-                        + "&data[reports][reporter_email]=" + HttpUtility.UrlEncode(sendDialog.Email.Text);
-                
-                    try
-                    {
-                        WebRequest.Create( Program.WEBSITE_URL + "report/send/" ).Post( postData );  
-                        MessageBox.Show( Resources.ExceptionDialog_THANKS, 
-                            Resources.SUCCESS, MessageBoxButtons.OK, MessageBoxIcon.Information 
-                        );
-                    }
-                    catch
-                    {
-                        MessageBox.Show( Resources.ExceptionDialog_FAIL, 
-                            Resources.Error, MessageBoxButtons.OK, MessageBoxIcon.Error 
-                        );
-                    }
-                }
-            }
+            // Reports about this fork shouldn't end up at the original author.
+            Clipboard.SetText( ExceptionError.Text + "\r\n\r\n" + ExceptionMessage.Text + "\r\n\r\n" + ExceptionStack.Text );
+            MessageBox.Show( "The details are on your clipboard. Paste them in a new issue on the page that opens now.",
+                Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information
+            );
+            Process.Start( Program.Fork_URL + "issues" );
         }
     }
 }

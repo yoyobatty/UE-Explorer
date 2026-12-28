@@ -5,7 +5,11 @@ namespace UEExplorer.UI.Dialogs
 {
     public partial class StructureInputDialog : Form
     {
-        public StructureInputDialog() => InitializeComponent();
+        public StructureInputDialog()
+        {
+            InitializeComponent();
+            Themes.Theme.Apply( this );
+        }
 
         public string InputStructType => typeComboBox.SelectedItem?.ToString();
 

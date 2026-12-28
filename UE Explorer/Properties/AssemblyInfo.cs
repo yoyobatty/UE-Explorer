@@ -6,5 +6,5 @@
 [assembly: ComVisible(false)]
 
 // The following GUID is for the ID of the typelib if this project is exposed to COM
-[assembly: Guid("5fe16f07-b456-4f46-8d4a-1e375478a958")]
+[assembly: Guid("c1f0a6d2-6a0e-4f0b-9d57-3b8e2f4c7a19")]
 

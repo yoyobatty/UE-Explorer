@@ -12,7 +12,11 @@ namespace UEExplorer.UI.Dialogs
         public UObject DefaultObjectReference;
         public UnrealPackage Linker;
 
-        public ObjectReferenceInputDialog() => InitializeComponent();
+        public ObjectReferenceInputDialog()
+        {
+            InitializeComponent();
+            Themes.Theme.Apply( this );
+        }
 
         public UObject InputObjectReference => (UObject)inputComboBox.SelectedItem;
 

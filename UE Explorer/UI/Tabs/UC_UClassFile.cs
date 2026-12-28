@@ -25,21 +25,6 @@ namespace UEExplorer.UI.Tabs
 
         private void UC_UClassFile_Load(object sender, EventArgs e)
 		{
-			string langPath = Path.Combine( Application.StartupPath, "Config", "UnrealScript.xshd" );
-			if( File.Exists( langPath ) )
-			{
-				try
-				{
-					_MyTextEditor1.TextEditor.SyntaxHighlighting = ICSharpCode.AvalonEdit.Highlighting.Xshd.HighlightingLoader.Load( 
-						new System.Xml.XmlTextReader( langPath ), 
-						ICSharpCode.AvalonEdit.Highlighting.HighlightingManager.Instance 
-					);
-				}
-				catch( Exception exc )
-				{
-					ExceptionDialog.Show( e.GetType().Name, exc ); 
-				}
-			}
 		}
 
 		public void PostInitialize()
