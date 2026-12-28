@@ -9,6 +9,7 @@
 * Added Tools > Show Decompiler Notes, for the `// End:0x44` comments. They are off by default.
 * Exporting the original scripts adds the defaultproperties.
 * The command line export loads the natives table before the package, and `-silent` closes the program after the export is done.
+* Fixed the Save button writing characters like `©` in a way that UCC can't read.
 * Fixed a crash when you export the same package twice.
 * Fixed a crash when you close a big package while it's still loading.
 * Checking for updates opens the releases of this fork, and crash reports go to its issues page.

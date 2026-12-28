@@ -406,7 +406,7 @@ namespace UEExplorer.UI.Tabs
             {
                 if( sfd.ShowDialog() == DialogResult.OK )
                 {
-                    File.WriteAllText( sfd.FileName, TextEditorPanel.TextEditor.Text );
+                    File.WriteAllText( sfd.FileName, TextEditorPanel.TextEditor.Text, UnrealEncoding.ANSI );
                 }
             }
         }
