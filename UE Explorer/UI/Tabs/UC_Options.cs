@@ -72,7 +72,8 @@ namespace UEExplorer.UI.Tabs
 
         private void Button_Save_Click(object sender, EventArgs e)
         {
-            Program.Options.NTLPath = ComboBox_NativeTable.SelectedItem.ToString();
+            // Nothing is selected if that table was removed.
+            Program.Options.NTLPath = ComboBox_NativeTable.SelectedItem?.ToString() ?? Program.Options.NTLPath;
             Program.Options.InitFlags = UnrealPackage.InitFlags.All;
 
             if (!CheckBox_LinkObj.Checked)
@@ -97,7 +98,7 @@ namespace UEExplorer.UI.Tabs
 
             Program.Options.bSuppressComments = SuppressComments.Checked;
             UnrealConfig.SuppressComments = SuppressComments.Checked;
-            Program.Options.UEModelAppPath = PathText.Text;
+            Program.Options.UEModelAppPath = GetModelAppPath();
 
             Program.Options.PreBeginBracket = PreBeginBracket.Text;
             Program.Options.PreEndBracket = PreEndBracket.Text;
@@ -139,10 +140,14 @@ namespace UEExplorer.UI.Tabs
             }
         }
 
+        /// "Copy as path" puts quotes around it.
+        private string GetModelAppPath() => PathText.Text.Trim(' ', '"');
+
         private void PathText_TextChanged(object sender, EventArgs e)
         {
-            PathText.BackColor = File.Exists(PathText.Text)
-                                 && Path.GetFileName(PathText.Text) == "umodel.exe"
+            string path = GetModelAppPath();
+            PathText.BackColor = File.Exists(path)
+                                 && path.EndsWith("umodel.exe", StringComparison.OrdinalIgnoreCase)
                 ? Color.Green
                 : Color.Red;
         }
@@ -162,12 +167,22 @@ namespace UEExplorer.UI.Tabs
 
         private void VariableType_SelectedIndexChanged(object sender, EventArgs e)
         {
+            if (VariableTypesTree.SelectedNode == null)
+            {
+                return;
+            }
+
             var varData = Program.ParseVariable((string)VariableTypesTree.SelectedNode.Tag);
             VariableTypeGroup.Text = varData.Item2 + ":" + VariableType.SelectedItem;
         }
 
         private void VariableTypeGroup_TextChanged(object sender, EventArgs e)
         {
+            if (VariableTypesTree.SelectedNode == null)
+            {
+                return;
+            }
+
             VariableTypesTree.SelectedNode.Tag = VariableTypeGroup.Text;
             VariableTypesTree.SelectedNode.Text = (string)VariableTypesTree.SelectedNode.Tag;
         }

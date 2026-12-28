@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using Microsoft.VisualBasic.FileIO;
 using UELib;
 using UELib.Branch;
 using UELib.Core;
@@ -30,8 +31,23 @@ namespace UEExplorer
                 }			
             }
             var classPath = Path.Combine( exportPath, ClassesDir );
+            // Another game can have a package with the same name, don't mix up their classes.
+            // Goes to the recycle bin because someone may have worked on the old ones.
+            if( Directory.Exists( classPath ) && Directory.EnumerateFileSystemEntries( classPath ).Any() )
+            {
+                FileSystem.DeleteDirectory( classPath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin );
+            }
             Directory.CreateDirectory( classPath );
             return classPath;
+        }
+
+        /// <summary>
+        /// The compilers want ANSI. They read UTF-16 too, so use that if ANSI doesn't have all of the characters.
+        /// </summary>
+        public static void WriteCode( string path, string text )
+        {
+            bool isAnsi = UnrealEncoding.ANSI.GetString( UnrealEncoding.ANSI.GetBytes( text ) ) == text;
+            File.WriteAllText( path, text, isAnsi ? UnrealEncoding.ANSI : Encoding.Unicode );
         }
 
         public static void CreateUPKGFile( this UnrealPackage package, string exportPath )
@@ -120,11 +136,7 @@ namespace UEExplorer
                         ? uClass.GetSourceText()
                         : uClass.Decompile();
 
-                    File.WriteAllText(
-                        Path.Combine( exportPath, uClass.Name ) + UnrealExtensions.UnrealCodeExt,
-                        exportContent,
-                        UnrealEncoding.ANSI
-                    );
+                    WriteCode( Path.Combine( exportPath, uClass.Name ) + UnrealExtensions.UnrealCodeExt, exportContent );
                 }
                 catch( Exception e )
                 {

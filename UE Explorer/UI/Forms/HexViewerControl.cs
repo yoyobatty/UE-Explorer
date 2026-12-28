@@ -302,11 +302,12 @@ namespace UEExplorer.UI.Forms
                     return false;
                 }
 
-                if (hexViewer.IsSelecting())
+                if (!hexViewer.IsSelecting())
                 {
-                    hexViewer.HexViewPanel_KeyDown(hexViewer, new KeyEventArgs((Keys)m.WParam.ToInt32()));
+                    return false;
                 }
 
+                hexViewer.HexViewPanel_KeyDown(hexViewer, new KeyEventArgs((Keys)m.WParam.ToInt32()));
                 return true;
             }
         }
@@ -452,16 +453,13 @@ namespace UEExplorer.UI.Forms
 
                         Selection = new Range(startIndex, stopIndex);
 
+                        // So we can figure out the direction to shrink or expand, when using the shift key and arrows.
+                        _DirectionalOffset = clickIndex == startIndex ? stopIndex : startIndex;
+
                         UpdateView();
                     })
                     .TakeUntil(mouseUpObservable
-                        .Where(_ => (MouseButtons & MouseButtons.Left) == 0)
-                        .Do(mouseEvent =>
-                        {
-                            // So we can figure out the direction to shrink or expand, when using the shift key and arrows.
-                            int stopIndex = GetCellIndex(mouseEvent.X, mouseEvent.Y);
-                            _DirectionalOffset = stopIndex;
-                        }))
+                        .Where(_ => (MouseButtons & MouseButtons.Left) == 0))
                     .Finally(() =>
                     {
                         Cursor.Clip = Rectangle.Empty;
@@ -486,7 +484,15 @@ namespace UEExplorer.UI.Forms
         {
             using var reader = new XmlTextReader(path);
             var serializer = new XmlSerializer(typeof(HexMetaInfo));
-            _Patterns = (HexMetaInfo)serializer.Deserialize(reader)!;
+            try
+            {
+                _Patterns = (HexMetaInfo)serializer.Deserialize(reader)!;
+            }
+            catch (InvalidOperationException)
+            {
+                // Not a readable file, go on without the saved structures.
+                return;
+            }
 
             foreach (var pattern in _Patterns.MetaInfoList.Where(pattern => pattern.Type != "Generated"))
             {
@@ -566,34 +572,23 @@ namespace UEExplorer.UI.Forms
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
             }
 
-            var backupInfo = _Patterns.MetaInfoList.ToArray();
-            _Patterns.MetaInfoList.RemoveAll(i => i.Type == "Generated");
-            using var writer = new XmlTextWriter(path, System.Text.Encoding.ASCII);
+            // The rest is found again when the object is opened.
+            var saved = new HexMetaInfo
+            {
+                MetaInfoList = _Patterns.MetaInfoList.Where(i => i.Tag == null && i.Color != Color.Red).ToList()
+            };
+            using var writer = new XmlTextWriter(path, System.Text.Encoding.UTF8);
             var serializer = new XmlSerializer(typeof(HexMetaInfo));
-            serializer.Serialize(writer, _Patterns);
-
-            _Patterns.MetaInfoList.AddRange(backupInfo);
+            serializer.Serialize(writer, saved);
         }
 
         public void SetHexData(IBuffered target)
         {
             Target = target ?? throw new Exception("target cannot be null");
 
-            Buffer = Target.CopyBuffer();
-            UpdateScrollBar();
-
-            string path = GetConfigPath();
-            if (File.Exists(path))
-            {
-                LoadConfig(path);
-            }
-
-            InitializeMetaInfoFields();
+            Reload();
 
             TargetChangedEvent?.Invoke(this, target);
-            SelectedOffset = -1;
-
-            UpdateView();
         }
 
         private void SetCellValue(int cellIndex, byte cellValue)
@@ -640,7 +635,7 @@ namespace UEExplorer.UI.Forms
             }
 
             var cellStruct = _Patterns.MetaInfoList.Find(pattern =>
-                cellIndex >= pattern.Offset && cellIndex <= pattern.Offset + pattern.Size);
+                cellIndex >= pattern.Offset && cellIndex < pattern.Offset + pattern.Size);
 
             return cellStruct;
         }
@@ -656,10 +651,6 @@ namespace UEExplorer.UI.Forms
         private void UpdateScrollBar()
         {
             var totalLines = (int)Math.Ceiling(Buffer.Length / (float)CellCount) + 2;
-            var visibleLines = (int)Math.Ceiling(HexViewPanel.Height / CellHeight);
-            var trailingLines = totalLines % visibleLines;
-            var scrollableLines = totalLines - trailingLines;
-
             HexViewScrollBar.Minimum = 0;
             HexViewScrollBar.Maximum = Math.Max(totalLines, 0);
             HexViewScrollBar.Invalidate();
@@ -670,8 +661,34 @@ namespace UEExplorer.UI.Forms
         /// </summary>
         public void Reload()
         {
-            _Patterns.MetaInfoList.Clear();
+            _Patterns = new HexMetaInfo();
+            string path = GetConfigPath();
+            if (File.Exists(path))
+            {
+                LoadConfig(path);
+            }
+
             InitializeMetaInfoFields();
+            ReplaceBuffer(Target.CopyBuffer() ?? []);
+        }
+
+        public void ReplaceBuffer(byte[] buffer)
+        {
+            Buffer = buffer;
+            _CellStates.Clear();
+            SetActiveCell(-1);
+            SelectedOffset = -1;
+            UpdateScrollBar();
+            UpdateView();
+        }
+
+        /// <summary>
+        /// Call this after the changes are saved.
+        /// </summary>
+        public void ClearModifiedCells()
+        {
+            _CellStates.Clear();
+            UpdateView();
         }
 
         private void InitializeMetaInfoFields()
@@ -866,6 +883,13 @@ namespace UEExplorer.UI.Forms
                 TextRenderer.DrawText(g, "ASCII", CellFont, new Point((int)x, (int)y), _OffsetBrush.Color, TextFormatFlags.NoClipping);
             }
 
+            int firstVisible = offset;
+            int lastVisible = offset + lineCount * CellCount;
+            var visiblePatterns = _Patterns.MetaInfoList
+                .Where(pattern => pattern.Offset < lastVisible &&
+                                  pattern.Offset + Math.Max(pattern.Size, pattern.HoverSize) > firstVisible)
+                .ToList();
+
             int lineOffsetY = (int)(ColumnMargin + CellHeight + CellHeight * .5);
             float extraLineOffset = CellHeight;
             for (int line = 0; line < lineCount; ++line)
@@ -934,7 +958,7 @@ namespace UEExplorer.UI.Forms
                         float x1 = byteColumnOffset + cellIndex * CellWidth;
                         float x2 = byteColumnOffset + (cellIndex + 1) * CellWidth;
 
-                        foreach (var pattern in _Patterns.MetaInfoList)
+                        foreach (var pattern in visiblePatterns)
                         {
                             var drawSize = hoveredMetaItem == pattern || selectedMetaItem == pattern
                                 ? pattern.HoverSize > 0 ? pattern.HoverSize : pattern.Size
@@ -1618,7 +1642,7 @@ namespace UEExplorer.UI.Forms
 
                     Selection = new Range(selectionStart, selectionEnd);
                 }
-                else if (_DirectionalOffset == SelectionEnd) // re-size forward
+                else // re-size forward
                 {
                     int selectionStart = SelectionStart;
                     int selectionEnd = Math.Max(Math.Min(SelectionEnd + count, selectionLockEnd), selectionLockStart);
@@ -1634,10 +1658,6 @@ namespace UEExplorer.UI.Forms
                     }
 
                     Selection = new Range(selectionStart, selectionEnd);
-                }
-                else
-                {
-                    throw new ArgumentOutOfRangeException();
                 }
             }
         }
@@ -1744,7 +1764,16 @@ namespace UEExplorer.UI.Forms
                     .ToArray()
                     .Where(b => b is >= 0x20 and <= 0x7E)
                     .Select(b => FilterByte(b).ToString(CultureInfo.InvariantCulture)));
-            Clipboard.SetText(text);
+            CopyText(text);
+        }
+
+        /// The clipboard doesn't take an empty text.
+        private static void CopyText(string? text)
+        {
+            if (!string.IsNullOrEmpty(text))
+            {
+                Clipboard.SetText(text);
+            }
         }
 
         private void CopyBytesAtSelection()
@@ -1764,14 +1793,14 @@ namespace UEExplorer.UI.Forms
             int editIndex = SelectionStart;
             if (SelectionLength > 1)
             {
-                for (int i = 0; i < bytes.Length && editIndex + i < SelectionEnd; ++i)
+                for (int i = 0; i < bytes.Length && editIndex + i <= SelectionEnd; ++i)
                 {
                     SetCellValue(editIndex + i, bytes[i]);
                 }
             }
             else
             {
-                for (int i = 0; i < Math.Min(bytes.Length, SelectionLockEnd); ++i)
+                for (int i = 0; i < bytes.Length && editIndex + i <= SelectionLockEnd; ++i)
                 {
                     SetCellValue(editIndex + i, bytes[i]);
                 }
@@ -1933,20 +1962,18 @@ namespace UEExplorer.UI.Forms
 
         private void pasteToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            string text = Clipboard.GetText();
-            // Starts with a hex value?
-            if (text.Length < 2 || !int.TryParse(
-                    text[..2],
-                    NumberStyles.HexNumber,
-                    CultureInfo.InvariantCulture, out int _))
+            // Either "0A FF" or "0AFF"
+            string text = new(Clipboard.GetText().Where(c => !char.IsWhiteSpace(c)).ToArray());
+            if (text.Length == 0 || text.Length % 2 != 0 || !text.All(Uri.IsHexDigit))
             {
                 return;
             }
 
-            byte[] bytes = text
-                .Split([' '], StringSplitOptions.RemoveEmptyEntries)
-                .Select(b => Convert.ToByte(b, 16))
-                .ToArray();
+            var bytes = new byte[text.Length / 2];
+            for (int i = 0; i < bytes.Length; ++i)
+            {
+                bytes[i] = Convert.ToByte(text.Substring(i * 2, 2), 16);
+            }
 
             PasteBytesAtSelection(bytes);
         }
@@ -1986,51 +2013,13 @@ namespace UEExplorer.UI.Forms
                                 {
                                     int numberValue = inputDialog.InputNameNumber;
                                     var newValue = new UName(inputDialog.InputNameItem, numberValue - 1);
-                                    int index = (int)newValue;
-
                                     var archive = linker.GetBuffer();
                                     Contract.Assert(archive != null);
 
-                                    // HACK: workaround IUnrealStream limitations for now.
-                                    // This approach will likely fail for some games that have a different FName structure.
-                                    if (archive.Version >= (uint)PackageObjectLegacyVersion.NumberAddedToName)
+                                    if (SetCellStructIndex(cellStruct, archive, writer => writer.WriteName(newValue)))
                                     {
-                                        const int indexMaxSize = 8;
-                                        // Let's use the UnrealWriter so that we can conform to the varying formats.
-                                        using (var uStream = new UnrealWriter(archive, new MemoryStream(indexMaxSize)))
-                                        {
-                                            uStream.WriteIndex(index);
-                                            uStream.Write(numberValue);
-                                            byte[] buffer = new byte[indexMaxSize];
-                                            uStream.Seek(0, SeekOrigin.Begin);
-                                            int read = uStream.BaseStream.Read(buffer, 0, buffer.Length);
-                                            Contract.Assert(read == buffer.Length);
-
-                                            Contract.Assert(buffer.Length == cellStruct.Size,
-                                                "Struct size must remain the same.");
-                                            SetCellStructValue(cellStruct.Offset, buffer);
-                                        }
+                                        cellStruct.Tag = binaryField with { Value = newValue };
                                     }
-                                    else
-                                    {
-                                        const int indexMaxSize = 5;
-                                        // Let's use the UnrealWriter so that we can conform to the varying formats.
-                                        using (var uStream = new UnrealWriter(archive, new MemoryStream(indexMaxSize)))
-                                        {
-                                            uStream.WriteIndex(index);
-                                            // dynamically sized to however many bytes were written for the index.
-                                            byte[] buffer = new byte[uStream.BaseStream.Position];
-                                            uStream.Seek(0, SeekOrigin.Begin);
-                                            int read = uStream.BaseStream.Read(buffer, 0, buffer.Length);
-                                            Contract.Assert(read == buffer.Length);
-
-                                            Contract.Assert(buffer.Length == cellStruct.Size,
-                                                "Struct size must remain the same.");
-                                            SetCellStructValue(cellStruct.Offset, buffer);
-                                        }
-                                    }
-
-                                    cellStruct.Tag = binaryField with { Value = newValue };
                                 }
 
                                 break;
@@ -2050,29 +2039,13 @@ namespace UEExplorer.UI.Forms
                                         ? (int)input
                                         : 0;
 
-                                    var archive = uObject.Package.GetBuffer();
+                                    var archive = linker.GetBuffer();
                                     Contract.Assert(archive != null);
 
-                                    const int indexMaxSize = 5;
-                                    // Let's use the UnrealWriter so that we can conform to the varying formats.
-                                    using (var uStream = new UnrealWriter(archive, new MemoryStream(indexMaxSize)))
+                                    if (SetCellStructIndex(cellStruct, archive, writer => writer.WriteIndex(objectIndex)))
                                     {
-                                        // Only valid for UE3's default format
-                                        //byte[] buffer = BitConverter.GetBytes(objectIndex);
-
-                                        uStream.WriteIndex(objectIndex);
-                                        // dynamically sized to however many bytes were written for the index.
-                                        byte[] buffer = new byte[uStream.BaseStream.Position];
-                                        uStream.Seek(0, SeekOrigin.Begin);
-                                        int read = uStream.BaseStream.Read(buffer, 0, buffer.Length);
-                                        Contract.Assert(read == buffer.Length);
-
-                                        Contract.Assert(buffer.Length == cellStruct.Size,
-                                            "Struct size must remain the same.");
-                                        SetCellStructValue(cellStruct.Offset, buffer);
+                                        cellStruct.Tag = binaryField with { Value = newValue };
                                     }
-
-                                    cellStruct.Tag = binaryField with { Value = newValue };
                                 }
 
                                 break;
@@ -2087,6 +2060,46 @@ namespace UEExplorer.UI.Forms
                 default:
                     throw new NotSupportedException("Struct tag is not supported.");
             }
+        }
+
+        /// <summary>
+        /// Writes a name or object index. The new one has to take up as many bytes as the old one.
+        /// </summary>
+        private bool SetCellStructIndex(HexMetaInfo.BytesMetaInfo cellStruct, IUnrealStream archive,
+            Action<UnrealWriter> write)
+        {
+            using var memory = new MemoryStream();
+            // Let's use the UnrealWriter so that we can conform to the varying formats.
+            using var writer = new UnrealWriter(archive, memory);
+            write(writer);
+            writer.Flush();
+            byte[] buffer = memory.ToArray();
+            if (buffer.Length < cellStruct.Size &&
+                archive.Version < (uint)PackageObjectLegacyVersion.CompactIndexDeprecated &&
+                archive.Package.Build != UnrealPackage.GameBuild.BuildName.BioShock)
+            {
+                // Tell the reader that more bytes follow, and then add nothing with those.
+                int length = buffer.Length;
+                Array.Resize(ref buffer, cellStruct.Size);
+                buffer[length - 1] |= (byte)(length == 1 ? 0x40 : 0x80);
+                for (int i = length; i < buffer.Length - 1; ++i)
+                {
+                    buffer[i] = 0x80;
+                }
+            }
+
+            if (buffer.Length != cellStruct.Size)
+            {
+                MessageBox.Show(this,
+                    $"This value needs {buffer.Length} bytes in the package, and there's only room for {cellStruct.Size}.",
+                    Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            SetCellStructValue(cellStruct.Offset, buffer);
+            UpdateView();
+            OnBufferModifiedEvent();
+            return true;
         }
 
         private void hexValueToolStripMenuItem_Click(object sender, EventArgs e)
@@ -2162,7 +2175,7 @@ namespace UEExplorer.UI.Forms
                     break;
             }
 
-            Clipboard.SetText(text);
+            CopyText(text);
         }
 
         private void structHexSizeToolStripMenuItem_Click(object sender, EventArgs e)
@@ -2299,7 +2312,7 @@ namespace UEExplorer.UI.Forms
             {
                 int index = Target.GetBufferPosition() + SelectedOffset;
                 stream.Seek(index, SeekOrigin.Begin);
-                object? value = patternMatcher.Parse(stream, index, 16);
+                object? value = patternMatcher.Parse(stream, SelectedOffset, 16);
                 if (value == null)
                 {
                     return;

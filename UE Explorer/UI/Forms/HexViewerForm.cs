@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 using UEExplorer.Properties;
 using UELib;
@@ -11,19 +11,23 @@ namespace UEExplorer.UI.Forms
 {
     public partial class HexViewerForm : Form
     {
-        private readonly string _FilePath;
+        private readonly string _PackagePath;
+
+        /// Where the changes to a compressed package go.
+        private string? _UnpackedPath;
+
+        private string _FilePath => _UnpackedPath ?? _PackagePath;
 
         private HexViewerForm()
         {
             InitializeComponent();
             Themes.Theme.Apply( this );
 
-            editToolStripMenuItem.Enabled = false;
             editToolStripMenuItem.ForeColor = Themes.Theme.Pick(editToolStripMenuItem.ForeColor, System.Drawing.Color.FromArgb(240, 110, 110));
 
             WindowState = Settings.Default.HexViewerState;
             Size = Settings.Default.HexViewerSize;
-            Location = Settings.Default.HexViewerLocation;
+            Location = ProgramForm.GetVisibleLocation(Settings.Default.HexViewerLocation, Size);
             ViewASCIIItem.Checked = Settings.Default.HexViewer_ViewASCII;
             ViewByteItem.Checked = Settings.Default.HexViewer_ViewByte;
         }
@@ -35,7 +39,7 @@ namespace UEExplorer.UI.Forms
                 throw new NullReferenceException("No target for HexViewDialog()");
             }
 
-            _FilePath = filePath;
+            _PackagePath = filePath;
 
             HexPanel.OffsetChangedEvent += (selectedOffset, selectionLength) =>
             {
@@ -57,10 +61,14 @@ namespace UEExplorer.UI.Forms
 
                 SizeLabel.Text = $@"0x{newTarget.GetBufferSize():X}";
 
-                // The offsets of a decompressed package are not the ones of the file
-                bool canEdit = newTarget is not UnrealPackage && newTarget.GetBuffer()?.Package?.Stream?.IsDecompressed != true;
-                editToolStripMenuItem.Enabled = canEdit;
+                // The bytes of encrypted and big endian packages aren't the ones in the file.
+                var stream = newTarget.GetBuffer() as UPackageStream;
+                bool canEdit = newTarget is not UnrealPackage && stream is { Decoder: null, BigEndianCode: false };
+                ImportBinaryItem.Enabled = canEdit;
                 HexPanel.CanEdit = canEdit;
+
+                // Other programs can't find the object in a compressed file.
+                openInToolStripMenuItem.Enabled = stream?.IsDecompressed != true;
             };
 
             HexPanel.SetHexData(target);
@@ -72,6 +80,17 @@ namespace UEExplorer.UI.Forms
 
         private void HexViewDialog_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (SaveItem.Enabled)
+            {
+                var result = MessageBox.Show(this, "You have changes that aren't saved. Save them to the package?",
+                    Resources.SAVE_QUESTION, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (result == DialogResult.Cancel || (result == DialogResult.Yes && !SaveBuffer()))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+
             if (WindowState != FormWindowState.Normal)
             {
                 Settings.Default.HexViewerLocation = RestoreBounds.Location;
@@ -120,56 +139,57 @@ namespace UEExplorer.UI.Forms
             const int columnWidth = 16;
 
             byte[] buffer = HexPanel.Buffer;
-            string input = Resources.HexView_Offset.PadRight(firstColumnWidth, valueMargin) + columnMargin
+            var input = new StringBuilder();
+            input.Append(Resources.HexView_Offset.PadRight(firstColumnWidth, valueMargin) + columnMargin
                 + "0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F ".PadRight(secondColumnWidth, valueMargin) +
                 columnMargin
                 + "0 1 2 3 4 5 6 7 8 9 A B C D E F ".PadRight(thirdColumnWidth, valueMargin)
-                + "\r\n";
+                + "\r\n");
 
             var lines = (int)Math.Ceiling((double)buffer.Length / columnWidth);
             for (var i = 0; i < lines; ++i)
             {
-                input += $"\r\n{i * columnWidth:X8}" + columnMargin;
+                input.Append($"\r\n{i * columnWidth:X8}" + columnMargin);
                 for (var j = 0; j < columnWidth; ++j)
                 {
                     int index = i * columnWidth + j;
                     if (index >= buffer.Length)
                     {
-                        input += byteValueWidth;
+                        input.Append(byteValueWidth);
                     }
                     else
                     {
-                        input += $"{buffer[index]:X2}";
+                        input.Append($"{buffer[index]:X2}");
                     }
 
                     if (j < columnWidth - 1)
                     {
-                        input += valueMargin;
+                        input.Append(valueMargin);
                     }
                 }
 
-                input += columnMargin;
+                input.Append(columnMargin);
 
                 for (var j = 0; j < columnWidth; ++j)
                 {
                     int index = i * columnWidth + j;
                     if (index >= buffer.Length)
                     {
-                        input += charValueWidth;
+                        input.Append(charValueWidth);
                     }
                     else
                     {
-                        input += HexViewerControl.FilterByte(buffer[index]).ToString(CultureInfo.InvariantCulture);
+                        input.Append(HexViewerControl.FilterByte(buffer[index]));
                     }
 
                     if (j < columnWidth - 1)
                     {
-                        input += valueMargin;
+                        input.Append(valueMargin);
                     }
                 }
             }
 
-            Clipboard.SetText(input);
+            Clipboard.SetText(input.ToString());
         }
 
         private void ExportBinaryFileToolStripMenuItem_Click(object sender, EventArgs e)
@@ -197,20 +217,15 @@ namespace UEExplorer.UI.Forms
                 return;
             }
 
-            HexPanel.Buffer = buffer;
-            HexPanel.Refresh();
+            HexPanel.ReplaceBuffer(buffer);
+            SaveItem.Enabled = true;
 
             var result = MessageBox.Show(
                 Resources.SAVE_QUESTION_WARNING,
                 Resources.SAVE_QUESTION,
                 MessageBoxButtons.YesNo
             );
-            if (result != DialogResult.Yes)
-            {
-                return;
-            }
-
-            if (ReplaceBuffer(target, buffer))
+            if (result == DialogResult.Yes && SaveBuffer())
             {
                 ReloadObject();
             }
@@ -218,10 +233,19 @@ namespace UEExplorer.UI.Forms
 
         private void SaveModificationsToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            if (ReplaceBuffer(HexPanel.Target, HexPanel.Buffer))
+            SaveBuffer();
+        }
+
+        private bool SaveBuffer()
+        {
+            if (!ReplaceBuffer(HexPanel.Target, HexPanel.Buffer))
             {
-                SaveItem.Enabled = false;
+                return false;
             }
+
+            HexPanel.ClearModifiedCells();
+            SaveItem.Enabled = false;
+            return true;
         }
 
         private void ReloadPackageToolStripMenuItem_Click(object sender, EventArgs e)
@@ -232,9 +256,7 @@ namespace UEExplorer.UI.Forms
         private void RedeserializeObjectOnlyUseAtOwnRiskToolStripMenuItem_Click(object sender, EventArgs e)
         {
             ReloadObject();
-
-            // Try renew the buffer, in case modifications were made outside of Hex Viewer.
-            ReplaceBuffer(HexPanel.Target, HexPanel.Buffer);
+            SaveItem.Enabled = false;
         }
 
         private void ReloadObject()
@@ -256,33 +278,75 @@ namespace UEExplorer.UI.Forms
 
         private void ReloadPackage()
         {
+            var owner = (ProgramForm)Owner;
+            string path = _FilePath;
+
+            // Asks what to do with the changes first.
+            Close();
+            if (!IsDisposed)
+            {
+                return;
+            }
+
             // TEMP: Hacky solution
-            var tab = ((ProgramForm)(Owner)).Tabs.GetTab(_FilePath);
+            var tab = owner.Tabs.GetTab(path);
             if (tab != null)
             {
-                ((ProgramForm)Owner).Tabs.CloseTab(tab);
+                owner.Tabs.CloseTab(tab);
             }
-            ((ProgramForm)Owner).LoadFromFile(_FilePath);
-            Close();
-            //_PackageExplorer.ReloadPackage();
+            owner.LoadFromFile(path);
+        }
+
+        /// <summary>
+        /// A compressed package can't be changed in place, so ask where the unpacked copy goes.
+        /// </summary>
+        private bool SaveUnpackedCopy(UPackageStream stream)
+        {
+            MessageBox.Show(this,
+                "This package is compressed, so your changes go in an unpacked copy of it. " +
+                "Games can load that one too if it has the same file name.",
+                Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            using var dialog = new SaveFileDialog
+            {
+                Title = "Save the unpacked package",
+                FileName = Path.GetFileName(_PackagePath),
+                Filter = "Unreal package|*" + Path.GetExtension(_PackagePath) + "|All files|*.*"
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                return false;
+            }
+
+            stream.SaveDecompressed(dialog.FileName);
+            _UnpackedPath = dialog.FileName;
+            openInToolStripMenuItem.Enabled = true;
+            return true;
         }
 
         private bool ReplaceBuffer(IBuffered target, byte[] newBuffer)
         {
-            string packageFilePath = _FilePath;
+            var stream = (UPackageStream)target.GetBuffer();
 
             try
             {
-                using var fileStream = new FileStream(packageFilePath, FileMode.Open, FileAccess.Write);
+                if (stream.IsDecompressed && _UnpackedPath == null && !SaveUnpackedCopy(stream))
+                {
+                    return false;
+                }
+
+                // The package itself is open too
+                using var fileStream = new FileStream(_FilePath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
                 fileStream.Seek(target.GetBufferPosition(), SeekOrigin.Begin);
                 fileStream.Write(newBuffer, 0, newBuffer.Length);
                 fileStream.Flush();
+                stream.Refresh(target.GetBufferPosition(), newBuffer);
 
                 return true;
             }
-            catch (IOException exc)
+            catch (Exception exc) when (exc is IOException or UnauthorizedAccessException)
             {
-                MessageBox.Show(string.Format(Resources.COULDNT_SAVE_EXCEPTION, exc));
+                MessageBox.Show(this, string.Format(Resources.COULDNT_SAVE_EXCEPTION, exc.Message));
             }
 
             return false;
@@ -337,11 +401,9 @@ namespace UEExplorer.UI.Forms
             var appArguments = $"\"{filePath}\" /GOTO:{pos} /SELECT:{size}";
             var appInfo = new ProcessStartInfo(appPath, appArguments)
             {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                CreateNoWindow = false
+                UseShellExecute = false
             };
-            var app = Process.Start(appInfo);
+            Process.Start(appInfo);
         }
 
         private void imHexToolStripMenuItem_Click(object sender, EventArgs e)
@@ -378,11 +440,9 @@ namespace UEExplorer.UI.Forms
             var appArguments = $"--open \"{filePath}\" --select 0x{pos:X} 0x{pos + (size - 1):X}";
             var appInfo = new ProcessStartInfo(appPath, appArguments)
             {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                CreateNoWindow = false
+                UseShellExecute = false
             };
-            var app = Process.Start(appInfo);
+            Process.Start(appInfo);
         }
     }
 }

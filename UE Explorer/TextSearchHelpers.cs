@@ -30,42 +30,35 @@ namespace UEExplorer
 
         public static List<FindResult> FindText( string text, string keyword )
         {
-            keyword = keyword.ToLower();
             var results = new List<FindResult>();
 
-            var currentLine = 1;
-            var currentColumn = 1;
-            for( int i = 0; i < text.Length; ++ i )
+            if( keyword.Length == 0 )
             {
-                if( text[i] == '\n' )
+                return results;
+            }
+
+            var currentLine = 1;
+            var lineStart = 0;
+            var position = 0;
+            for( int index = text.IndexOf( keyword, StringComparison.OrdinalIgnoreCase );
+                index != -1;
+                index = text.IndexOf( keyword, index + 1, StringComparison.OrdinalIgnoreCase ) )
+            {
+                for( ; position < index; ++ position )
                 {
-                    ++ currentLine;
-                    currentColumn = 1;
-                    continue;
+                    if( text[position] == '\n' )
+                    {
+                        ++ currentLine;
+                        lineStart = position + 1;
+                    }
                 }
 
-                var startIndex = i;
-                for( int j = 0; j < keyword.Length; ++ j )
+                results.Add( new FindResult
                 {
-                    if( Char.ToLower( text[startIndex] ) == keyword[j] )
-                    {
-                        ++ startIndex;
-                        if( j == keyword.Length - 1 )
-                        {
-                            var result = new FindResult
-                            {
-                                TextIndex = startIndex - keyword.Length,
-                                TextLine = currentLine,
-                                TextColumn = currentColumn
-                            };
-                            results.Add( result );
-                            break;
-                        }
-                        continue;	
-                    }
-                    break;
-                }
-                ++ currentColumn;
+                    TextIndex = index,
+                    TextLine = currentLine,
+                    TextColumn = index - lineStart + 1
+                } );
             }
             return results;
         }

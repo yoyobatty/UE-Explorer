@@ -4,7 +4,7 @@
 
 * Shows the original source of a class when the package still has it, comments and all, with the defaultproperties under it. Right click > View Decompiled Code shows the decompiled one, or turn it off with Tools > Show Original Source.
 * Arrays, inline objects and native names no longer go missing, it looks them up in the other packages of the game.
-* Opens compressed UE3 packages. They can't be edited in the hex viewer.
+* Opens compressed UE3 packages. The hex viewer saves your changes in an unpacked copy, the game can load that one too.
 * Added a dark mode (Tools > Dark Mode).
 * Added Tools > Show Decompiler Notes, for the `// End:0x44` comments. They are off by default.
 * Exporting the original scripts adds the defaultproperties.
@@ -12,6 +12,15 @@
 * Fixed the Save button writing characters like `©` in a way that UCC can't read.
 * Fixed a crash when you export the same package twice.
 * Fixed a crash when you close a big package while it's still loading.
+* You can drop packages on the window to open them.
+* The hex viewer asks if you want to save when you close it with changes.
+* Back and forward show the right title, and going back no longer drops pages from the history.
+* The lists of a big package no longer get filled twice when you switch tabs while they load.
+* Exporting a package again sends the old files to the recycle bin instead of deleting them.
+* A file that can't be opened gives a message instead of an empty tab and a crash report.
+* Fixed crashes with a quoted path and empty array types in the options.
+* The window keeps its size.
+* `-silent` gives exit code 1 when something went wrong.
 * Checking for updates opens the releases of this fork, and crash reports go to its issues page.
 
 * Updated to our fork of UELib

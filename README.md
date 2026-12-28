@@ -24,14 +24,15 @@ What's different:
 - It opens the other packages of the game to look things up. Arrays and inline objects (menus, emitters) show up in the defaultproperties now, instead of `/* Array type was not detected. */`.
 - If a class still has its original source in the package you get that one, comments and all, with the defaultproperties under it. Right click > View Decompiled Code shows the decompiled version.
 - Native functions have their real names instead of `__NFUN_999__`.
-- You get `for`, `while`, `do`, `break`, `continue` and `else if` where it used to print gotos and labels, and enum names instead of numbers. I compiled 19 packages of UT2004, Killing Floor and Red Orchestra again from the decompiled code, and 16,780 of the 16,782 functions and states came back with the same bytecode.
-- Opens compressed UE3 packages (LZO and zlib), like the ones of UT3 and Goat Simulator. You can't edit those in the hex viewer.
+- You get `for`, `while`, `do`, `break`, `continue` and `else if` where it used to print gotos and labels, and enum names instead of numbers. I compiled 27 packages of UT2004, Killing Floor and Red Orchestra again from the decompiled code, and 22,344 of the 22,348 functions and states came back with the same bytecode. I did the same with 13 packages of UT99, Unreal Gold (227), Unreal II and UT3: 9,676 of 9,802 are the same, and 93 more only differ because the 227 compiler works out sums early.
+- Opens compressed UE3 packages (LZO and zlib), like the ones of UT3 and Goat Simulator. If you edit one in the hex viewer it saves an unpacked copy, and the game can load that too.
 - Opens Unreal Gold packages from the 227 patch.
 - The `// End:0x44` comments are off. You can turn them back on with Tools > Show Decompiler Notes.
 - Exporting the original scripts adds the defaultproperties, the compiler strips those out.
+- You can drop packages on the window, and the hex viewer asks before it throws away your changes.
 - Dark mode, in the Tools menu. It follows your Windows setting until you pick one.
 
-Leave the package in the game's folder, or the program can't find the other packages. I use it for UT2004, Killing Floor and Red Orchestra the most. UT99, Unreal Gold, Unreal II, UT3, Goat Simulator and Dishonored open fine too, but I haven't compiled those again. A few struct values in UE3 games still show up as `/* ERROR */`. The library changes are in [our fork of UELib](https://github.com/yoyobatty/Unreal-Library/tree/linked-packages).
+Leave the package in the game's folder, or the program can't find the other packages. I use it for UT2004, Killing Floor and Red Orchestra the most. Goat Simulator and Dishonored open fine too, but I can't compile those again to check them. The library changes are in [our fork of UELib](https://github.com/yoyobatty/Unreal-Library/tree/linked-packages).
 
 To build it, clone with `--recursive` and run `dotnet build -c Release` in the `UE Explorer` folder.
 

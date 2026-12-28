@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 using UEExplorer.Properties;
@@ -31,15 +32,20 @@ namespace UEExplorer.UI.Main
 
         private void ProgramConsole_Shown( object sender, EventArgs e )
         {
-            var args = Environment.GetCommandLineArgs();
-            var filePath = args[1];
+            var args = Environment.GetCommandLineArgs().Skip( 1 ).ToArray();
+            var closeWhenDone = args.Contains( "-silent" );
+            var filePath = args.FirstOrDefault( arg => !arg.StartsWith( "-" ) );
             if( !File.Exists( filePath ) )
             {
                 Console.WriteLine( Resources.THING_DOESNT_EXIST, filePath );
+                Environment.ExitCode = 1;
+                if( closeWhenDone )
+                {
+                    Close();
+                }
                 return;		
             }
 
-            var closeWhenDone = false;
             var options = Program.ParseArguments( args );
             foreach( var option in options )
             {
@@ -55,7 +61,6 @@ namespace UEExplorer.UI.Main
                 switch( primary )
                 {
                     case "silent":
-                        closeWhenDone = true;
                         Hide();
                         break;
 

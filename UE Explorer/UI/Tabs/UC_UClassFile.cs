@@ -80,7 +80,14 @@ namespace UEExplorer.UI.Tabs
 
 		public override void TabSave()
 		{
-			_MyTextEditor1.TextEditor.Save( FileName );
+			try
+			{
+				_MyTextEditor1.TextEditor.Save( FileName );
+			}
+			catch( Exception exception ) when( exception is IOException or UnauthorizedAccessException )
+			{
+				MessageBox.Show( this, exception.Message, Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error );
+			}
 		}
 
 		public override void TabFind()
@@ -99,7 +106,7 @@ namespace UEExplorer.UI.Tabs
 			int fails = 0;
 
 			var currentIndex = editor.TextEditor.CaretOffset;
-			if( currentIndex >= editor.TextEditor.Text.Length )
+			if( text.Length == 0 )
 				return;
 
 			searchAgain:

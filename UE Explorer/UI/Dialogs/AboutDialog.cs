@@ -33,21 +33,28 @@ namespace UEExplorer.UI.Dialogs
 		private const string DONATORS_URL = "https://eliotvu.com/files/donators.txt"; 
 		private void InitializeDonators()
 		{
+			DonateLink.Text = Program.Donate_URL;		
 			Refresh();
 
 			//var web = new WebClient();
 			//web.DownloadFileAsync( )
 
-			using( var buffer = new StreamReader( WebRequest.Create( DONATORS_URL ).Get() ) )
-			{ 
-				buffer.BaseStream.Position = 0;
-				DonatorsSet.ReadXml( buffer );
+			try
+			{
+				using( var buffer = new StreamReader( WebRequest.Create( DONATORS_URL ).Get() ) )
+				{ 
+					buffer.BaseStream.Position = 0;
+					DonatorsSet.ReadXml( buffer );
+				}
+			}
+			catch( Exception exception ) when( exception is WebException or System.Xml.XmlException )
+			{
+				// No internet, do without the list.
+				return;
 			}
 			DonatorsGrid.AutoGenerateColumns = true;
 			DonatorsGrid.DataSource = DonatorsSet;
 			DonatorsGrid.DataMember = "Donators";
-
-			DonateLink.Text = Program.Donate_URL;		
 		}
 
 		private string AssemblyCopyright

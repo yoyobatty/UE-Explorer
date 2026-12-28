@@ -52,7 +52,19 @@ namespace UEExplorer
                 {
                     //Thread.CurrentThread.CurrentCulture = CultureInfo.InstalledUICulture;
                     var app = new SingleInstanceApplication();
-                    app.Run(Environment.GetCommandLineArgs());
+                    // The window that's already open may have been started from another folder.
+                    string[] commandLine = Environment.GetCommandLineArgs();
+                    for (int i = 1; i < commandLine.Length; ++i)
+                    {
+                        if (File.Exists(commandLine[i]))
+                        {
+                            commandLine[i] = Path.GetFullPath(commandLine[i]);
+                        }
+                    }
+
+                    // Otherwise you get the plain .NET window for anything that goes wrong after a click.
+                    Application.ThreadException += (_, e) => ExceptionDialog.Show("Internal crash!", e.Exception);
+                    app.Run(commandLine);
                 }
             }
             catch (Exception exception)
@@ -119,36 +131,36 @@ namespace UEExplorer
             private static readonly string LogFilePath =
                 Path.Combine(s_appDataDir, LogFileName);
 
-            private static FileStream _LogStream;
+            private static StreamWriter _LogWriter;
 
             public static void StartLogStream()
             {
-                int failCount = 0;
-            retry:
-                string logPath = string.Format(LogFilePath,
-                    failCount > 0 ? failCount.ToString(CultureInfo.InvariantCulture) : string.Empty);
-                try
+                // The log of another window is in use, so try a few names.
+                for (int i = 0; i < 20; ++i)
                 {
-                    _LogStream = new FileStream(logPath, FileMode.Create, FileAccess.Write);
+                    string logPath = string.Format(LogFilePath,
+                        i > 0 ? i.ToString(CultureInfo.InvariantCulture) : string.Empty);
+                    try
+                    {
+                        _LogWriter = new StreamWriter(new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.Read));
+                        Console.SetOut(_LogWriter);
+                        return;
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        // No log is better than no program.
+                    }
                 }
-                catch (IOException)
-                {
-                    ++failCount;
-                    goto retry;
-                }
-
-                Debug.Assert(_LogStream != null, "Couldn't open file" + Path.GetFileName(logPath));
-                Console.SetOut(new StreamWriter(_LogStream));
             }
 
             public static void EndLogStream()
             {
-                if (_LogStream == null)
+                if (_LogWriter == null)
                     return;
 
-                _LogStream.Flush();
-                _LogStream.Dispose();
-                _LogStream = null;
+                Console.SetOut(TextWriter.Null);
+                _LogWriter.Dispose();
+                _LogWriter = null;
             }
         }
 
@@ -278,7 +290,7 @@ namespace UEExplorer
             if (Options == null)
                 Options = new XMLSettings();
 
-            using (var w = new XmlTextWriter(s_settingsPath, Encoding.ASCII))
+            using (var w = new XmlTextWriter(s_settingsPath, Encoding.UTF8))
             {
                 var xser = new XmlSerializer(typeof(XMLSettings));
                 xser.Serialize(w, Options);
@@ -325,7 +337,7 @@ namespace UEExplorer
             var extensions = UnrealExtensions.FormatUnrealExtensionsAsList();
             if (undo)
             {
-                Microsoft.Win32.Registry.ClassesRoot.DeleteSubKeyTree(RegistryFileFolderName);
+                Microsoft.Win32.Registry.ClassesRoot.DeleteSubKeyTree(RegistryFileFolderName, false);
                 foreach (string ext in extensions)
                 {
                     Microsoft.Win32.RegistryKey extkey = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(ext, true);
@@ -401,23 +413,22 @@ namespace UEExplorer
         {
             if (undo)
             {
-                var xkey = key.OpenSubKey("DefaultIcon", true);
-                // Should only add a icon reference if none was already set, so that .UT2 map files keep their original icon.
-                if (xkey != null)
+                // Most file types have an icon of their own, leave those alone.
+                string icon;
+                using (var xkey = key.OpenSubKey("DefaultIcon"))
                 {
-                    string curkey = (string)xkey.GetValue(String.Empty);
-                    if (curkey != null)
-                    {
-                        string oldasc = (string)xkey.GetValue("OldAssociation");
-                        xkey.SetValue("OldAssociation", curkey, Microsoft.Win32.RegistryValueKind.String);
-                        xkey.SetValue(String.Empty, oldasc ?? String.Empty, Microsoft.Win32.RegistryValueKind.String);
-                    }
+                    icon = xkey?.GetValue(String.Empty) as string;
+                }
+
+                if (icon != null && icon.EndsWith("unrealfile.ico", StringComparison.OrdinalIgnoreCase))
+                {
+                    key.DeleteSubKeyTree("DefaultIcon", false);
                 }
 
                 var shellkey = key.OpenSubKey("shell", true);
                 if (shellkey != null)
                 {
-                    shellkey.DeleteSubKeyTree("open in " + Application.ProductName);
+                    shellkey.DeleteSubKeyTree("open in " + Application.ProductName, false);
                 }
             }
             else

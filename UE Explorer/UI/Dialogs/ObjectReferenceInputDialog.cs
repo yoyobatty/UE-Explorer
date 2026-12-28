@@ -33,6 +33,11 @@ namespace UEExplorer.UI.Dialogs
 
         private void inputComboBox_DrawItem(object sender, DrawItemEventArgs e)
         {
+            if (e.Index == -1)
+            {
+                return;
+            }
+
             var obj = (UObject)inputComboBox.Items[e.Index];
             TextRenderer.DrawText(e.Graphics, obj.GetReferencePath(), inputComboBox.Font, e.Bounds, inputComboBox.ForeColor);
         }

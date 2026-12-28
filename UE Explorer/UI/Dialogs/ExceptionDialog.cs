@@ -18,7 +18,7 @@ namespace UEExplorer.UI.Dialogs
             using( var exceptionDialog = new ExceptionDialog() )
             {
                 exceptionDialog.ExceptionStack.Text = String.Format( "Thrown by:{0}\r\n{1}{2}", 
-                    exception.TargetSite.Name, exception.StackTrace, exception.InnerException 
+                    exception.TargetSite?.Name, exception.StackTrace, exception.InnerException 
                 );
                 exceptionDialog.ExceptionStack.Text = exceptionDialog.ExceptionStack.Text.Replace( 
                     @"C:\Users\Eliot\Documents\Visual Studio 2010\Projects\", 

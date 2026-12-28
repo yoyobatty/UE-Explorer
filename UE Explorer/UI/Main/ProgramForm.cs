@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -27,7 +28,25 @@ namespace UEExplorer.UI
 
             WindowState = Settings.Default.WindowState;
             Size = Settings.Default.WindowSize;
-            Location = Settings.Default.WindowLocation;
+            Location = GetVisibleLocation(Settings.Default.WindowLocation, Size);
+        }
+
+        /// <summary>
+        /// A window can't be reached when it was last closed on a screen that's gone.
+        /// </summary>
+        internal static Point GetVisibleLocation(Point location, Size size)
+        {
+            var titleBar = new Rectangle(location.X, location.Y, size.Width, SystemInformation.CaptionHeight);
+            foreach (var screen in Screen.AllScreens)
+            {
+                var visible = Rectangle.Intersect(screen.WorkingArea, titleBar);
+                if (visible is { Width: >= 100, Height: > 0 })
+                {
+                    return location;
+                }
+            }
+
+            return Screen.PrimaryScreen.WorkingArea.Location;
         }
 
         public static string Version => Assembly.GetExecutingAssembly().GetName().Version.ToString();
@@ -164,7 +183,7 @@ namespace UEExplorer.UI
                         item.Click += ext.OnActivate;
                     }
                 }
-                catch (FileLoadException exception)
+                catch (Exception exception)
                 {
                     var item = menuItem13.DropDownItems.Add(Path.GetFileNameWithoutExtension(file));
                     item.Enabled = false;
@@ -213,13 +232,15 @@ namespace UEExplorer.UI
 
         public void LoadFromFile(string filePath)
         {
-            if (Tabs.HasTab(filePath))
+            filePath = Path.GetFullPath(filePath);
+            if (Tabs.GetTab(filePath) is { } openTab)
             {
+                TabComponentsStrip.SelectedItem = openTab;
                 return;
             }
 
             PushRecentOpenedFile(filePath);
-            switch (Path.GetExtension(filePath))
+            switch (Path.GetExtension(filePath).ToLowerInvariant())
             {
                 case ".uc":
                 case ".uci":
@@ -236,9 +257,35 @@ namespace UEExplorer.UI
                     Tabs.AddTab(packageExplorer, Path.GetFileName(filePath), filePath);
 
                     packageExplorer.FileName = filePath;
-                    BeginInvoke((MethodInvoker)(() => packageExplorer.InitializeFromFile(filePath)));
+                    BeginInvoke((MethodInvoker)(() => OpenPackage(packageExplorer, filePath)));
 
                     break;
+            }
+        }
+
+        private void OpenPackage(UC_PackageExplorer packageExplorer, string filePath)
+        {
+            try
+            {
+                packageExplorer.InitializeFromFile(filePath);
+            }
+            catch (Exception exception)
+            {
+                // There's nothing to see in the tab of a package that didn't open.
+                if (packageExplorer.Parent is TabStripItem tab)
+                {
+                    Tabs.CloseTab(tab);
+                }
+
+                var cause = exception.GetBaseException();
+                if (cause is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    MessageBox.Show(this, $"Couldn't open {filePath}\r\n\r\n{cause.Message}",
+                        Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                ExceptionDialog.Show("Couldn't open " + filePath, exception);
             }
         }
 
@@ -284,7 +331,7 @@ namespace UEExplorer.UI
             else
             {
                 Settings.Default.WindowLocation = Location;
-                Settings.Default.WindowSize = ClientSize;
+                Settings.Default.WindowSize = Size;
             }
 
             Settings.Default.WindowState =
@@ -378,7 +425,16 @@ namespace UEExplorer.UI
                 );
             }
 
-            Program.ToggleRegisterFileTypes(toggleFilesAssociationMenuItem.Checked);
+            try
+            {
+                Program.ToggleRegisterFileTypes(toggleFilesAssociationMenuItem.Checked);
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                MessageBox.Show(this, "Windows only lets an administrator change this. " +
+                    "Close the program, right click it, pick \"Run as administrator\" and try again.",
+                    Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void ProgramForm_DragOver(object sender, DragEventArgs e) =>
@@ -393,11 +449,6 @@ namespace UEExplorer.UI
 
         private void ProgramForm_DragDrop(object sender, DragEventArgs e)
         {
-            string allowedExtensions = UnrealExtensions.FormatUnrealExtensionsAsFilter().Replace(
-                "*.u;",
-                "*.u;*.uc;*.uci;"
-            );
-
             if (!e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 return;
@@ -406,7 +457,8 @@ namespace UEExplorer.UI
             string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
             foreach (string filePath in files)
             {
-                if (allowedExtensions.Contains(Path.GetExtension(filePath)))
+                // Not a folder. Any kind of file goes, like in the open dialog.
+                if (File.Exists(filePath))
                 {
                     BeginInvoke((MethodInvoker)(() => LoadFromFile(filePath)));
                 }
@@ -437,8 +489,7 @@ namespace UEExplorer.UI
             {
                 if (filePaths[i] == string.Empty)
                 {
-                    filePaths.Remove(filePaths[i]);
-                    --i;
+                    filePaths.RemoveAt(i);
                     continue;
                 }
 
@@ -456,6 +507,9 @@ namespace UEExplorer.UI
             {
                 var filePaths = UserHistory.Default.RecentFiles;
                 filePaths.Remove(filePath);
+                UserHistory.Default.Save();
+                MessageBox.Show(this, "This file doesn't exist anymore:\r\n" + filePath,
+                    Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 

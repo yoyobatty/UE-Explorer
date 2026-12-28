@@ -15,10 +15,18 @@ namespace UEExplorer.UI.Panels
 
         private async void WebViewPanel_Load(object sender, EventArgs e)
         {
-            string dataFolder = Application.UserAppDataPath;
-            var webViewEnvironment = await CoreWebView2Environment.CreateAsync(null, dataFolder);
-            await webView2.EnsureCoreWebView2Async(webViewEnvironment);
-            webView2.Source = new Uri(InitialUrl, UriKind.Absolute);
+            try
+            {
+                string dataFolder = Application.UserAppDataPath;
+                var webViewEnvironment = await CoreWebView2Environment.CreateAsync(null, dataFolder);
+                await webView2.EnsureCoreWebView2Async(webViewEnvironment);
+                webView2.Source = new Uri(InitialUrl, UriKind.Absolute);
+            }
+            catch (Exception exception)
+            {
+                // Not every PC has WebView2, and the program works without the homepage.
+                Console.WriteLine("Couldn't show the homepage: " + exception.Message);
+            }
         }
     }
 }

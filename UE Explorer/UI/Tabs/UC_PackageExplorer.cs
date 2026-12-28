@@ -55,7 +55,10 @@ namespace UEExplorer.UI.Tabs
 
         private void UC_PackageExplorer_Load(object sender, EventArgs e)
         {
-            splitContainer1.SplitterDistance = Settings.Default.PackageExplorer_SplitterDistance;
+            // The window may have been wider the last time.
+            int maxDistance = splitContainer1.Width - splitContainer1.Panel2MinSize - splitContainer1.SplitterWidth;
+            splitContainer1.SplitterDistance = Math.Max( splitContainer1.Panel1MinSize,
+                Math.Min( Settings.Default.PackageExplorer_SplitterDistance, maxDistance ) );
 
             TextEditorPanel.searchWiki.Click += SearchWiki_Click;
             TextEditorPanel.searchDocument.Click += SearchDocument_Click;
@@ -84,23 +87,15 @@ namespace UEExplorer.UI.Tabs
 
         void ContextMenu_ContextMenuOpening( object sender, System.Windows.Controls.ContextMenuEventArgs e )
         {
-            if( TextEditorPanel.TextEditor.TextArea.Selection.Length == 0 )
-            {
-                TextEditorPanel.searchWiki.Visibility = System.Windows.Visibility.Collapsed;
-                TextEditorPanel.searchDocument.Visibility = System.Windows.Visibility.Collapsed;
-                TextEditorPanel.searchObject.Visibility = System.Windows.Visibility.Collapsed;
-                return;
-            }
+            // The searches take a single line.
             var selection = GetSelection();
-            if( selection.IndexOf( '\n' ) != -1 )
-            {
-                TextEditorPanel.searchWiki.Visibility = System.Windows.Visibility.Collapsed;
-                return;
-            }
-            
-            TextEditorPanel.searchDocument.Visibility = System.Windows.Visibility.Visible;
-            TextEditorPanel.searchObject.Visibility = System.Windows.Visibility.Visible;
-            TextEditorPanel.searchWiki.Visibility = System.Windows.Visibility.Visible;
+            var visibility = selection.Length > 0 && selection.IndexOf( '\n' ) == -1
+                ? System.Windows.Visibility.Visible
+                : System.Windows.Visibility.Collapsed;
+            TextEditorPanel.searchDocument.Visibility = visibility;
+            TextEditorPanel.searchPackage.Visibility = visibility;
+            TextEditorPanel.searchObject.Visibility = visibility;
+            TextEditorPanel.searchWiki.Visibility = visibility;
             TextEditorPanel.searchWiki.Header = String.Format( Resources.SEARCH_WIKI_ITEM, selection );
 
             TextEditorPanel.searchDocument.Header = findInDocumentToolStripMenuItem.Text;
@@ -110,7 +105,7 @@ namespace UEExplorer.UI.Tabs
 
         void SearchWiki_Click( object sender, System.Windows.RoutedEventArgs e )
         {
-            Process.Start( String.Format( Resources.URL_UnrealWikiSearch, GetSelection() ) );
+            Process.Start( String.Format( Resources.URL_UnrealWikiSearch, Uri.EscapeDataString( GetSelection() ) ) );
         }
 
         void SearchDocument_Click( object sender, System.Windows.RoutedEventArgs e )
@@ -152,31 +147,30 @@ namespace UEExplorer.UI.Tabs
 
         private void LoadPackage()
         {
-            SuspendLayout();
-            if (Program.Options.bForceLicenseeMode)
-            {
-                UnrealPackage.OverrideLicenseeVersion = Program.Options.LicenseeMode;
-            }
+            UnrealPackage.OverrideLicenseeVersion = Program.Options.bForceLicenseeMode
+                ? Program.Options.LicenseeMode
+                : (ushort)0;
+            UnrealPackage.OverrideVersion = Program.Options.bForceVersion
+                ? Program.Options.Version
+                : (ushort)0;
 
-            if (Program.Options.bForceVersion)
-            {
-                UnrealPackage.OverrideVersion = Program.Options.Version;
-            }
-
-        reload:
             ProgressStatus.SetStatus(Resources.PACKAGE_LOADING);
             // Open the file.
             try
             {
                 // HACK: temporary workaround for legacy UE Explorer code, in order to suppress foreign file signatures without having to modify UELib.
-                var stream = new FileStream(FileName, FileMode.Open, FileAccess.Read);
                 byte[] buffer = new byte[4];
-                int read = stream.Read(buffer, 0, 4);
-                stream.Close();
+                using (var stream = new FileStream(FileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    if (stream.Read(buffer, 0, 4) != 4)
+                    {
+                        throw new InvalidDataException("This file is too small to be a package.");
+                    }
+                }
 
                 uint signature = BitConverter.ToUInt32(buffer, 0);
 
-                if (read == 4 && (
+                if ((
                         // 0x9E2A83C1
                         signature != UnrealPackage.Signature &&
                         signature != UnrealPackage.Signature_BigEndian
@@ -201,8 +195,14 @@ namespace UEExplorer.UI.Tabs
                 }
 
                 UnrealConfig.SuppressSignature = true;
-                _UnrealPackage = UnrealLoader.LoadPackage(FileName);
-                UnrealConfig.SuppressSignature = false;
+                try
+                {
+                    _UnrealPackage = UnrealLoader.LoadPackage(FileName);
+                }
+                finally
+                {
+                    UnrealConfig.SuppressSignature = false;
+                }
 
                 if (_UnrealPackage.Summary.CompressedChunks != null && _UnrealPackage.Summary.CompressedChunks.Any())
                 {
@@ -238,7 +238,6 @@ namespace UEExplorer.UI.Tabs
 
             InitializeMetaInfo();
             InitializePackage();
-            ResumeLayout();
         }
 
         private void InitializeMetaInfo()
@@ -297,7 +296,6 @@ namespace UEExplorer.UI.Tabs
 
         private void InitializePackage()
         {
-            _ClassesList = new List<UClass>();
             _UnrealPackage.NotifyPackageEvent += _OnNotifyPackageEvent;
             _UnrealPackage.NotifyObjectAdded += _OnNotifyObjectAdded;
 
@@ -356,10 +354,15 @@ namespace UEExplorer.UI.Tabs
 
         private void ReadMetaInfo()
         {
-            foreach( var obj in _UnrealPackage.Objects.Where( o => o is UConst && o.Name.ToString().StartsWith( "META_DECOMPILER" ) ) )
+            foreach( var obj in _UnrealPackage.Objects.Where( o => o is UConst && o.Name.ToString().StartsWith( "META_DECOMPILER_" ) ) )
             {
                 var value = ((UConst)obj).Value;
                 var parms = obj.Name.ToString().Substring( 16 ).Split( '_' );
+                if( parms.Length < 2 )
+                {
+                    continue;
+                }
+
                 switch( parms[0] )
                 {
                     case "VAR":
@@ -381,7 +384,7 @@ namespace UEExplorer.UI.Tabs
                         switch( parms[1] )
                         {
                             case "ONLOAD":
-                                switch( parms[2] )
+                                switch( parms.ElementAtOrDefault( 2 ) )
                                 {
                                     case "MESSAGE":
                                         ONLOAD_MESSAGE = "This package contains a message from the developer.\r\n\r\n" + value;
@@ -406,12 +409,12 @@ namespace UEExplorer.UI.Tabs
             {
                 if( sfd.ShowDialog() == DialogResult.OK )
                 {
-                    File.WriteAllText( sfd.FileName, TextEditorPanel.TextEditor.Text, UnrealEncoding.ANSI );
+                    ExportHelpers.WriteCode( sfd.FileName, TextEditorPanel.TextEditor.Text );
                 }
             }
         }
         
-        private List<UClass> _ClassesList;
+        private readonly List<UClass> _ClassesList = new List<UClass>();
 
         /// <summary> 
         /// Clean up any resources being used.
@@ -424,12 +427,16 @@ namespace UEExplorer.UI.Tabs
             ProgressStatus.ResetStatus();
             ProgressStatus.ResetValue();
             
+            // The lists may still be loading
+            _CancellationTokenSource.Cancel();
             if ( disposing )
             {
                 _BorderPen.Dispose();
                 _LinePen.Dispose();
 
                 WPFHost.Dispose();
+                _ClassesFilterTextBoxChangedTimer?.Dispose();
+                _ContentFilterTextBoxChangedTimer?.Dispose();
 
                 if( _UnrealPackage != null )
                 {
@@ -443,7 +450,6 @@ namespace UEExplorer.UI.Tabs
                 }
             }
 
-            _CancellationTokenSource.Cancel();
             _CancellationTokenSource.Dispose();
             
             base.Dispose( disposing );
@@ -544,33 +550,20 @@ namespace UEExplorer.UI.Tabs
             }
         }
 
-        private delegate void AddNodeDelegate( object table );
+        /// The pages that are filled already, or are being filled right now. A list can also be empty because of its filter.
+        private readonly HashSet<TabPage> _LoadedPages = new HashSet<TabPage>();
 
-        private void AddNameNodeAsync( object nameTable )
+        private void CreateNamesList()
         {
-            if( DataGridView_NameTable.InvokeRequired )
-            {
-                var del = new AddNodeDelegate( AddNameNodeAsync );
-                try
+            var rows = _UnrealPackage.Names
+                .Select( name =>
                 {
-                    foreach( var t in _UnrealPackage.Names )
-                    {
-                        Invoke( del, t );
-                    }
-                }
-                catch( InvalidOperationException )
-                {
-                    // The tab was closed before all the names were in the list.
-                }
-            }
-            else
-            {
-                DataGridView_NameTable.Rows.Add
-                ( 
-                    ((UNameTableItem)nameTable).Name, 
-                    String.Format( "{0:X4}", ((UNameTableItem)nameTable).Flags ) 
-                );
-            }
+                    var row = new DataGridViewRow();
+                    row.CreateCells( DataGridView_NameTable, name.Name, String.Format( "{0:X4}", name.Flags ) );
+                    return row;
+                } )
+                .ToArray();
+            DataGridView_NameTable.Rows.AddRange( rows );
         }
 
         private static void _OnImportNodeExpand( object sender, TreeViewCancelEventArgs e )
@@ -666,7 +659,7 @@ namespace UEExplorer.UI.Tabs
             {
                 BeginInvoke((MethodInvoker)(() =>
                 {
-                    if (TreeView_Classes.Nodes.Count == 0)
+                    if (_LoadedPages.Add(TabPage_Classes))
                         CreateClassesList();
                 }));
             }
@@ -674,7 +667,7 @@ namespace UEExplorer.UI.Tabs
             {
                 BeginInvoke((MethodInvoker)(() =>
                 {
-                    if (TreeView_Content.Nodes.Count == 0)
+                    if (_LoadedPages.Add(TabPage_Content))
                         CreateContentList();
                 }));
             }
@@ -682,16 +675,17 @@ namespace UEExplorer.UI.Tabs
             {
                 BeginInvoke((MethodInvoker)(() =>
                 {
-                    if (TreeView_Deps.Nodes.Count == 0)
+                    if (_LoadedPages.Add(TabPage_Deps))
                         CreateDependenciesList();
                 }));
             }
             else if (e.TabPage == TabPage_Tables)
             {
-                if (DataGridView_NameTable.Rows.Count != 0)
-                    return;
-
-                new Thread(() => AddNameNodeAsync(null)) { IsBackground = true }.Start();
+                BeginInvoke((MethodInvoker)(() =>
+                {
+                    if (_LoadedPages.Add(TabPage_Tables))
+                        CreateNamesList();
+                }));
             }
         }
 
@@ -942,8 +936,7 @@ namespace UEExplorer.UI.Tabs
 
         internal void ReloadPackage()
         {
-            string filePath = _UnrealPackage.FullPackageName;
-
+            string filePath = FileName;
             var form = ((ProgramForm)ParentForm);
             form.Tabs.CloseTab((TabStripItem)Parent);
             form.LoadFromFile(filePath);
@@ -957,7 +950,7 @@ namespace UEExplorer.UI.Tabs
                 if( unrealDecompilable == null )
                     return;
 
-                SetContentText( unrealDecompilable, unrealDecompilable.GetDisplayText( out bool isSource ) );
+                string content = unrealDecompilable.GetDisplayText( out bool isSource );
                 // Assemble a title
                 string newTitle;
                 var decompilableObject = treeNode as IDecompilableObject;
@@ -992,6 +985,9 @@ namespace UEExplorer.UI.Tabs
                     }
                     SetContentTitle( newTitle, false );
                 }
+
+                // The history remembers the title along with the text, so this comes last.
+                SetContentText( unrealDecompilable, content );
             }
             catch( Exception except )
             {
@@ -1077,6 +1073,8 @@ namespace UEExplorer.UI.Tabs
                 case MouseButtons.Right:
                     _SuppressNodeSelect = true;
                     ShowNodeContextMenuStrip( TreeView_Content, e, _OnContentItemClicked );
+                    // Nothing gets selected if it already was.
+                    _SuppressNodeSelect = false;
                     break;
             }
         }
@@ -1401,8 +1399,8 @@ namespace UEExplorer.UI.Tabs
                         Process.Start
                         ( 
                             Program.Options.UEModelAppPath, 
-                            "-path=" + _UnrealPackage.PackageDirectory
-                            + " " + _UnrealPackage.PackageName
+                            "-path=\"" + _UnrealPackage.PackageDirectory.TrimEnd( '\\' ) + "\""
+                            + " \"" + _UnrealPackage.PackageName + "\""
                             + " " + ((TreeNode)target).Text
                         );
                         break;
@@ -1771,11 +1769,13 @@ namespace UEExplorer.UI.Tabs
             SetContentText( obj, content );
         }
 
+        private const string SourceSuffix = " -> Original Source";
+
         private void ShowSourceLabel( bool isSource )
         {
             if( isSource )
             {
-                Label_ObjectName.Text += " -> Original Source";
+                Label_ObjectName.Text += SourceSuffix;
             }
         }
 
@@ -1784,6 +1784,13 @@ namespace UEExplorer.UI.Tabs
         /// </summary>
         internal void RefreshClass()
         {
+            // Not when it's about something else of the class, e.g. its tokens.
+            string title = Label_ObjectName.Text;
+            if( title.Contains( " -> " ) && !title.EndsWith( SourceSuffix ) )
+            {
+                return;
+            }
+
             var uClass = _LastNodeContent as UClass ?? (_LastNodeContent as IDecompilableObject)?.Object as UClass;
             if( uClass != null )
             {
@@ -1831,8 +1838,7 @@ namespace UEExplorer.UI.Tabs
                 // Clean all above buffers when a new node was user-selected
                 if( (_ContentBuffer.Count - 1) - _BufferIndex > 0 )
                 {
-                    _ContentBuffer.RemoveRange( _BufferIndex, _ContentBuffer.Count - _BufferIndex );
-                    _BufferIndex = _ContentBuffer.Count - 1;
+                    _ContentBuffer.RemoveRange( _BufferIndex + 1, _ContentBuffer.Count - _BufferIndex - 1 );
                     NextButton.Enabled = false;
                 }
             }
@@ -1910,7 +1916,8 @@ namespace UEExplorer.UI.Tabs
 
         private void SelectNode( TreeNode node )
         {
-            if( node == null ) 
+            // The node is gone when it's filtered out, or when its list with search results is closed.
+            if( node?.TreeView == null || node.TreeView.IsDisposed ) 
                 return;
 
             if( node.TreeView.Name == "TreeView_Classes" )
@@ -1934,7 +1941,7 @@ namespace UEExplorer.UI.Tabs
         {
             if (e.TabPage == TabPage_Exports)
             {
-                if (TreeView_Exports.Nodes.Count != 0)
+                if (!_LoadedPages.Add(TabPage_Exports))
                     return;
 
                 var uiScheduler = TaskScheduler.FromCurrentSynchronizationContext();
@@ -1975,7 +1982,7 @@ namespace UEExplorer.UI.Tabs
 
             if( e.TabPage == TabPage_Imports )
             {
-                if( TreeView_Imports.Nodes.Count != 0 ) 
+                if( !_LoadedPages.Add( TabPage_Imports ) )
                     return;
 
                 var uiScheduler = TaskScheduler.FromCurrentSynchronizationContext();
@@ -2021,7 +2028,8 @@ namespace UEExplorer.UI.Tabs
 
         private void ViewBufferFor( IBuffered target )
         {
-            if( target == null )
+            // Imports have no bytes in this package.
+            if( target == null || target.GetBufferSize() == 0 )
             {
                 MessageBox.Show( Resources.NoTargetForViewBuffer );
                 return;
@@ -2243,8 +2251,8 @@ namespace UEExplorer.UI.Tabs
 
         private void Button_Export_Click(object sender, EventArgs e)
         {
-            var exportableObject = ((ObjectNode)TreeView_Content.SelectedNode).Object as IUnrealExportable; 
-            if( (UObject)exportableObject == null )
+            var exportableObject = (TreeView_Content.SelectedNode as ObjectNode)?.Object as IUnrealExportable;
+            if( exportableObject == null || !exportableObject.ExportableExtensions.Any() )
             {
                 return;
             }
@@ -2259,7 +2267,7 @@ namespace UEExplorer.UI.Tabs
                     extensions += "|";
                 }
             }
-            var dialog = new SaveFileDialog{Filter = extensions, FileName = ((UObject)exportableObject).Name};
+            using var dialog = new SaveFileDialog{Filter = extensions, FileName = ((UObject)exportableObject).Name};
             if( dialog.ShowDialog() != DialogResult.OK )
                 return;
 
@@ -2290,12 +2298,10 @@ namespace UEExplorer.UI.Tabs
         private void TreeView_Content_AfterSelect( object sender, TreeViewEventArgs e )
         {
             // Selection shouldn't view object, for example on contextmenu selection.
-            if( _SuppressNodeSelect )
+            if( !_SuppressNodeSelect )
             {
-                _SuppressNodeSelect = false;
-                return;
+                PerformNodeAction( e.Node as IDecompilableObject, "OBJECT" );
             }
-            PerformNodeAction( e.Node as IDecompilableObject, "OBJECT" );
             CheckIfNodeIsExportable( e.Node );
         }
 
@@ -2352,7 +2358,17 @@ namespace UEExplorer.UI.Tabs
             var documentResults = new List<TextSearchHelpers.DocumentResult>();
             foreach( var content in _ClassesList )
             {
-                var	findContent = content.GetDisplayText( out _ );
+                string findContent;
+                try
+                {
+                    findContent = content.GetDisplayText( out _ );
+                }
+                catch( Exception exception )
+                {
+                    Console.WriteLine( "Couldn't search in " + content.Name + "\r\n" + exception );
+                    continue;
+                }
+
                 var findResults = TextSearchHelpers.FindText( findContent, findText );
                 if( !findResults.Any() )
                 {
@@ -2377,6 +2393,7 @@ namespace UEExplorer.UI.Tabs
             if( _FindTab != null )
             {
                 TabControl_General.TabPages.Remove( _FindTab );	
+                _FindTab.Dispose();
             }
 
             _FindTab = new TabPage
@@ -2465,7 +2482,8 @@ namespace UEExplorer.UI.Tabs
                 page = objectGroup.Substring( protocol.Length + 1 ).ToLower();
             }
 
-            var obj = _UnrealPackage.FindObjectByGroup( protocol == "" ? objectGroup : protocol );
+            // A package that we can't decompress has no objects.
+            var obj = _UnrealPackage.Objects == null ? null : _UnrealPackage.FindObjectByGroup( protocol == "" ? objectGroup : protocol );
             if( obj != null )
             {
                 if( page != "" )
@@ -2508,7 +2526,7 @@ namespace UEExplorer.UI.Tabs
 
                 if( obj.ImportTable == null )
                 {
-                    ShowObject( obj );
+                    PerformNodeAction( obj, "OBJECT" );
                     return true;
                 }
 
@@ -2611,7 +2629,7 @@ namespace UEExplorer.UI.Tabs
                 }
 
                 // Search a new parent for the current looped node.
-                if( !FindNodeRecursive( nodes, out otherNode, parentNodeName ) ) 
+                if( !FindNodeRecursive( nodes, out otherNode, parentNodeName, node ) ) 
                     continue;
 
                 nodes.RemoveAt( i ); -- i;
@@ -2625,16 +2643,22 @@ namespace UEExplorer.UI.Tabs
             TreeView_Classes.EndUpdate();
         }
 
-        private static bool FindNodeRecursive( IEnumerable collection, out TreeNode node, string nodeText )
+        private static bool FindNodeRecursive( IEnumerable collection, out TreeNode node, string nodeText, TreeNode ignoredNode )
         {
             foreach( var otherNode in collection.OfType<TreeNode>() )
             {
+                // The parent can have the same name, but a node can't go under itself.
+                if( otherNode == ignoredNode )
+                {
+                    continue;
+                }
+
                 if( otherNode.Text == nodeText )
                 {
                     node = otherNode;
                     return true;
                 }
-                if( FindNodeRecursive( otherNode.Nodes, out node, nodeText ) )
+                if( FindNodeRecursive( otherNode.Nodes, out node, nodeText, ignoredNode ) )
                 {
                     return true;
                 }
@@ -2673,9 +2697,12 @@ namespace UEExplorer.UI.Tabs
 
         private void RecentToolStripDropDownButton_DropDownItemClicked(object sender, ToolStripItemClickedEventArgs e)
         {
-            int bufferIndex = (int)e.ClickedItem.Tag;
-            RestoreBufferedContent(bufferIndex);
-            _BufferIndex = bufferIndex;
+            StoreViewForBuffer(_BufferIndex);
+            _BufferIndex = (int)e.ClickedItem.Tag;
+            RestoreBufferedContent(_BufferIndex);
+
+            PrevButton.Enabled = _BufferIndex > 0;
+            NextButton.Enabled = _BufferIndex < _ContentBuffer.Count - 1;
         }
     }
 }
