@@ -82,6 +82,8 @@ namespace UEExplorer.UI.Main
                         try
                         {
                             Console.WriteLine( Resources.EXPORTING_PACKAGE, filePath );
+                            // Killing Floor and Red Orchestra packages have another signature
+                            UnrealConfig.SuppressSignature = true;
                             using( var package = UnrealLoader.LoadPackage( filePath ) )
                             { 
                                 Program.LoadConfig();
@@ -95,6 +97,7 @@ namespace UEExplorer.UI.Main
                         catch( Exception exc )
                         {
                             Console.WriteLine( Resources.EXCEPTION_OCCURRED_WHILE_EXPORTING, filePath, exc );
+                            Environment.ExitCode = 1;
                         }
                         break;
                     }
