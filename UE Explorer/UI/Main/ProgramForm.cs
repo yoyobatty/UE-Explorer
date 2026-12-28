@@ -73,6 +73,14 @@ namespace UEExplorer.UI
                 Program.Options.bShowDecompilerNotes = isChecked;
                 UnrealConfig.ShowDecompilerNotes = isChecked;
             }).ToolTipText = "Adds comments with the position in the bytecode, e.g. // End:0x00";
+            AddToolsOption("Show &Original Source", Program.Options.bShowOriginalSource, isChecked =>
+            {
+                Program.Options.bShowOriginalSource = isChecked;
+                foreach (var explorer in Tabs.GetTabs<UC_PackageExplorer>())
+                {
+                    explorer.RefreshClass();
+                }
+            }).ToolTipText = "Shows the source that a class was compiled from, if the package has it. Decompiles the class if not.";
             Theme.Apply(this);
 #if DEBUG
             cacheExtractorMenuItem.Enabled = true;

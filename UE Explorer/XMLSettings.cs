@@ -26,6 +26,8 @@ namespace UEExplorer
         #region DECOMPILER
         public bool bSuppressComments;
         public bool bShowDecompilerNotes;
+        /// Shows a class the way it was written, if the package still has its source.
+        public bool bShowOriginalSource = true;
         public string PreBeginBracket = "%NEWLINE%%TABS%";
         public string PreEndBracket = "%NEWLINE%%TABS%";
         public int Indention = 4;

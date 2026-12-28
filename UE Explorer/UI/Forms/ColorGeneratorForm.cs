@@ -51,7 +51,7 @@ namespace UEExplorer.UI.Forms
                 e.Graphics.DrawString( 
                     "Colorized Preview", 
                     ColoredTextPreview.Font, 
-                    new SolidBrush( Color.Black ), 
+                    new SolidBrush( Themes.Theme.Text ), 
                     0, 0 
                 );
             }
@@ -100,7 +100,7 @@ namespace UEExplorer.UI.Forms
                 var textColor = new ColoredText
                 {
                     Text = remainingText,
-                    Color = Color.Black
+                    Color = Themes.Theme.Text
                 };
                 colors.Insert( 0, textColor );
             }

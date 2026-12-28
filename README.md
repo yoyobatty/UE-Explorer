@@ -22,13 +22,16 @@ This is [EliotVU's UE Explorer](https://github.com/UE-Explorer/UE-Explorer) with
 
 What's different:
 - It opens the other packages of the game to look things up. Arrays and inline objects (menus, emitters) show up in the defaultproperties now, instead of `/* Array type was not detected. */`.
-- Native functions have their real names instead of `__NFUN_999__`. A few from the newer UT99 patches still show up like that.
-- You get `for`, `while`, `do`, `break`, `continue` and `else if` where it used to print gotos and labels, and enum names instead of numbers.
+- If a class still has its original source in the package you get that one, comments and all, with the defaultproperties under it. Right click > View Decompiled Code shows the decompiled version.
+- Native functions have their real names instead of `__NFUN_999__`.
+- You get `for`, `while`, `do`, `break`, `continue` and `else if` where it used to print gotos and labels, and enum names instead of numbers. I compiled 19 packages of UT2004, Killing Floor and Red Orchestra again from the decompiled code, and 16,780 of the 16,782 functions and states came back with the same bytecode.
+- Opens compressed UE3 packages (LZO and zlib), like the ones of UT3 and Goat Simulator. You can't edit those in the hex viewer.
+- Opens Unreal Gold packages from the 227 patch.
 - The `// End:0x44` comments are off. You can turn them back on with Tools > Show Decompiler Notes.
 - Exporting the original scripts adds the defaultproperties, the compiler strips those out.
 - Dark mode, in the Tools menu. It follows your Windows setting until you pick one.
 
-This only works for Unreal Engine 1 and 2 packages that are still in the game's folder, or the program can't find the other packages. UE3 packages decompile like they do in the original. The library changes are in [our fork of UELib](https://github.com/yoyobatty/Unreal-Library/tree/linked-packages).
+Leave the package in the game's folder, or the program can't find the other packages. I use it for UT2004, Killing Floor and Red Orchestra the most. UT99, Unreal Gold, Unreal II, UT3, Goat Simulator and Dishonored open fine too, but I haven't compiled those again. A few struct values in UE3 games still show up as `/* ERROR */`. The library changes are in [our fork of UELib](https://github.com/yoyobatty/Unreal-Library/tree/linked-packages).
 
 To build it, clone with `--recursive` and run `dotnet build -c Release` in the `UE Explorer` folder.
 
@@ -78,6 +81,8 @@ If UE Explorer helps your research, modding, or learning, please consider suppor
 [![EliotVU.com](https://img.shields.io/badge/EliotVU-Support-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://eliotvu.com/portfolio/ue-explorer/support/)
 
 ## Opening decompressed packages
+
+This fork opens most compressed UE3 packages by itself. You only need this if it tells you that a package is compressed.
 
 In most cases you can open any `.upk`, `.u`, `.xxx` (compressed) etc. files anywhere, but, for **UE Explorer 1.6** and older, packages must be decompressed before hand.
 

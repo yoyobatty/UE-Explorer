@@ -26,7 +26,7 @@ namespace UEExplorer
                 var files = Directory.GetFiles( exportPath );
                 foreach( var file in files )
                 {
-                    File.Delete( exportPath + file );
+                    File.Delete( file );
                 }			
             }
             var classPath = Path.Combine( exportPath, ClassesDir );
@@ -64,11 +64,7 @@ namespace UEExplorer
                 package.NTLPackage.Deserialize( ntlFileStream );
             }
 
-            // Only tested with UE1 and UE2 games.
-            if( package.Version < (uint)PackageObjectLegacyVersion.UE3 )
-            {
-                package.ImportLinker = new UnrealImportLinker( package );
-            }
+            package.ImportLinker = new UnrealImportLinker( package );
         }
 
         /// <summary>
@@ -87,6 +83,29 @@ namespace UEExplorer
             return text.TrimEnd() + "\r\n" + uClass.FormatDefaultProperties() + "\r\n";
         }
 
+        /// <summary>
+        /// Some packages come without their source, all that is left then is an empty text or a comment.
+        /// </summary>
+        public static bool HasSourceText( this UClass uClass )
+        {
+            return uClass.ExportTable != null
+                   && uClass.ScriptText?.Decompile() is { } text
+                   && Regex.IsMatch( text, $@"^[^/\r\n]*\b(class|interface)\s+{Regex.Escape( uClass.Name )}\b", RegexOptions.IgnoreCase | RegexOptions.Multiline );
+        }
+
+        /// <summary>
+        /// What to show for an object. That's the original source of a class if there is any, or else the decompiled code.
+        /// </summary>
+        public static string GetDisplayText( this IUnrealDecompilable target, out bool isSource )
+        {
+            var uClass = target as UClass ?? (target as IDecompilableObject)?.Object as UClass;
+            isSource = Program.Options.bShowOriginalSource && uClass?.HasSourceText() == true;
+
+            return isSource
+                ? uClass.GetSourceText()
+                : target.Decompile();
+        }
+
         public static string ExportPackageClasses( this UnrealPackage package, bool exportScripts = false )
         {
             Program.LoadConfig();
@@ -97,7 +116,7 @@ namespace UEExplorer
             {
                 try
                 {
-                    string exportContent = exportScripts && uClass.ScriptText != null
+                    string exportContent = exportScripts && uClass.HasSourceText()
                         ? uClass.GetSourceText()
                         : uClass.Decompile();
 

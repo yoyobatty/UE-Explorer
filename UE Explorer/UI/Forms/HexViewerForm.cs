@@ -19,6 +19,7 @@ namespace UEExplorer.UI.Forms
             Themes.Theme.Apply( this );
 
             editToolStripMenuItem.Enabled = false;
+            editToolStripMenuItem.ForeColor = Themes.Theme.Pick(editToolStripMenuItem.ForeColor, System.Drawing.Color.FromArgb(240, 110, 110));
 
             WindowState = Settings.Default.HexViewerState;
             Size = Settings.Default.HexViewerSize;
@@ -56,7 +57,8 @@ namespace UEExplorer.UI.Forms
 
                 SizeLabel.Text = $@"0x{newTarget.GetBufferSize():X}";
 
-                bool canEdit = newTarget is not UnrealPackage;
+                // The offsets of a decompressed package are not the ones of the file
+                bool canEdit = newTarget is not UnrealPackage && newTarget.GetBuffer()?.Package?.Stream?.IsDecompressed != true;
                 editToolStripMenuItem.Enabled = canEdit;
                 HexPanel.CanEdit = canEdit;
             };

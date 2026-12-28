@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using Storm.TabControl;
 
@@ -43,6 +45,14 @@ namespace UEExplorer.UI
         public bool HasTab(string uniqueName)
         {
             return _TabStrip.Controls[uniqueName] != null;
+        }
+
+        public IEnumerable<T> GetTabs<T>()
+        {
+            return _TabStrip.Items
+                .Cast<TabStripItem>()
+                .SelectMany(tab => tab.Controls.Cast<Control>())
+                .OfType<T>();
         }
 
         public void InsertTab(Type componentType, string caption)

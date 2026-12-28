@@ -401,7 +401,7 @@ namespace UEExplorer.UI.Tabs
                 Filter = String.Format( "{0}(*.uc)|*.uc", Resources.UnrealClassFilter ),
                 FilterIndex = 1,
                 Title = Resources.ExportTextTitle,
-                FileName = Label_ObjectName.Text + UnrealExtensions.UnrealCodeExt
+                FileName = Label_ObjectName.Text.Split( new[]{ " -> " }, StringSplitOptions.None )[0] + UnrealExtensions.UnrealCodeExt
             } )
             {
                 if( sfd.ShowDialog() == DialogResult.OK )
@@ -551,9 +551,16 @@ namespace UEExplorer.UI.Tabs
             if( DataGridView_NameTable.InvokeRequired )
             {
                 var del = new AddNodeDelegate( AddNameNodeAsync );
-                foreach( var t in _UnrealPackage.Names )
+                try
                 {
-                    Invoke( del, t );
+                    foreach( var t in _UnrealPackage.Names )
+                    {
+                        Invoke( del, t );
+                    }
+                }
+                catch( InvalidOperationException )
+                {
+                    // The tab was closed before all the names were in the list.
                 }
             }
             else
@@ -684,7 +691,7 @@ namespace UEExplorer.UI.Tabs
                 if (DataGridView_NameTable.Rows.Count != 0)
                     return;
 
-                new Thread(() => AddNameNodeAsync(null)).Start();
+                new Thread(() => AddNameNodeAsync(null)) { IsBackground = true }.Start();
             }
         }
 
@@ -950,7 +957,7 @@ namespace UEExplorer.UI.Tabs
                 if( unrealDecompilable == null )
                     return;
 
-                SetContentText( unrealDecompilable, unrealDecompilable.Decompile() );
+                SetContentText( unrealDecompilable, unrealDecompilable.GetDisplayText( out bool isSource ) );
                 // Assemble a title
                 string newTitle;
                 var decompilableObject = treeNode as IDecompilableObject;
@@ -961,6 +968,7 @@ namespace UEExplorer.UI.Tabs
                     {
                         newTitle = obj.GetOuterGroup();
                         SetContentTitle( newTitle );
+                        ShowSourceLabel( isSource );
                         if( obj.DeserializationState.HasFlag( UObject.ObjectState.Errorlized ) )
                         {
                             InitializeNodeError( treeNode, obj );
@@ -1170,6 +1178,11 @@ namespace UEExplorer.UI.Tabs
                     }
                     addItem( Resources.NodeItem_ViewTokens, "TOKENS" );
                     addItem( Resources.NodeItem_ViewDisassembledTokens, "TOKENS_DISASSEMBLE" );
+                }
+
+                if( Program.Options.bShowOriginalSource && @class?.HasSourceText() == true )
+                {
+                    addItem( "View Decompiled Code", "DECOMPILED" );
                 }
 
                 if( uStruct.ScriptText != null )
@@ -1450,8 +1463,7 @@ namespace UEExplorer.UI.Tabs
                     {
                         if( obj != null )
                         {
-                            SetContentTitle( obj.GetOuterGroup() );
-                            SetContentText( obj, obj.Decompile() );   
+                            ShowObject( obj );
                         }
                         else if( target is IUnrealDecompilable )
                         {
@@ -1465,26 +1477,21 @@ namespace UEExplorer.UI.Tabs
                     case "VIEW_OUTER":
                         if( obj != null && obj.Outer != null )
                         {
-                            SetContentTitle( obj.Outer.GetOuterGroup() );
-                            SetContentText( obj.Outer, obj.Outer.Decompile() );   
+                            ShowObject( obj.Outer );
                         }
                         break;
 
                     case "VIEW_SUPER":
                         if( obj is UStruct && ((UStruct)obj).Super != null )
                         {
-                            var super = ((UStruct)obj).Super;
-                            SetContentTitle( super.GetOuterGroup() );
-                            SetContentText( super, super.Decompile() );   
+                            ShowObject( ((UStruct)obj).Super );
                         }
                         break;
 
                     case "VIEW_WITHIN":
                         if( obj is UClass && ((UClass)obj).Within != null )
                         {
-                            var within = ((UClass)obj).Within;
-                            SetContentTitle( within.GetOuterGroup() );
-                            SetContentText( within, within.Decompile() );   
+                            ShowObject( ((UClass)obj).Within );
                         }
                         break;
 
@@ -1508,6 +1515,14 @@ namespace UEExplorer.UI.Tabs
                         }
                         break;
                     }
+
+                    case "DECOMPILED":
+                        if( obj != null )
+                        {
+                            SetContentTitle( obj.GetOuterGroup() );
+                            SetContentText( obj, obj.Decompile() );
+                        }
+                        break;
 
                     case "SCRIPT":
                     {
@@ -1746,6 +1761,34 @@ namespace UEExplorer.UI.Tabs
                 SearchObjectTextBox.Text += ":" + sub;
             }
             SearchObjectTextBox.SelectAll();
+        }
+
+        private void ShowObject( UObject obj )
+        {
+            string content = obj.GetDisplayText( out bool isSource );
+            SetContentTitle( obj.GetOuterGroup() );
+            ShowSourceLabel( isSource );
+            SetContentText( obj, content );
+        }
+
+        private void ShowSourceLabel( bool isSource )
+        {
+            if( isSource )
+            {
+                Label_ObjectName.Text += " -> Original Source";
+            }
+        }
+
+        /// <summary>
+        /// Shows the current class again after the options changed.
+        /// </summary>
+        internal void RefreshClass()
+        {
+            var uClass = _LastNodeContent as UClass ?? (_LastNodeContent as IDecompilableObject)?.Object as UClass;
+            if( uClass != null )
+            {
+                ShowObject( uClass );
+            }
         }
 
         public void SetContentText( object node, string content, bool skip = false, bool resetView = true )
@@ -2309,7 +2352,7 @@ namespace UEExplorer.UI.Tabs
             var documentResults = new List<TextSearchHelpers.DocumentResult>();
             foreach( var content in _ClassesList )
             {
-                var	findContent = content.Decompile();
+                var	findContent = content.GetDisplayText( out _ );
                 var findResults = TextSearchHelpers.FindText( findContent, findText );
                 if( !findResults.Any() )
                 {
@@ -2378,7 +2421,7 @@ namespace UEExplorer.UI.Tabs
                         ), 
                         false 
                     ); 
-                    SetContentText( nodeEvent.Node, unClass.Decompile(), false, false );
+                    SetContentText( nodeEvent.Node, unClass.GetDisplayText( out _ ), false, false );
                 }
 
                 TextEditorPanel.TextEditor.ScrollTo( findResult.TextLine, findResult.TextColumn );
@@ -2463,9 +2506,13 @@ namespace UEExplorer.UI.Tabs
                     }
                 }
 
-                var content = obj.ImportTable == null 
-                    ? obj.Decompile() 
-                    : String.Format( "// No decompilable data available for {0}", obj.GetOuterGroup() );
+                if( obj.ImportTable == null )
+                {
+                    ShowObject( obj );
+                    return true;
+                }
+
+                var content = String.Format( "// No decompilable data available for {0}", obj.GetOuterGroup() );
 
                 SetContentTitle( obj.GetOuterGroup() );
                 SetContentText( obj, content );
