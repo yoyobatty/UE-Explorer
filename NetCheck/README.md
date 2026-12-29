@@ -57,6 +57,9 @@ Put `// netcheck: ok` at the end of a line, or in a comment of its own above it,
 | `zero-config` | A replicated config variable that's 0 or False on the server |
 | `initial-only` | Changes a `bNetInitial` variable later on |
 | `not-an-actor` | A replication block in something that isn't an actor |
+| `owner-misses-sound` | `PlayOwnedSound()` that only the server gets to. It skips the player who holds the gun |
+| `runs-twice` | `PostBeginPlay()` and `PostNetBeginPlay()` both spawn the same things on clients |
+| `counts-apart` | Both sides keep count of something, and then only the server changes it |
 | `pawn-timer` | A `Timer()` of other players' pawns, it doesn't run on clients |
 | `not-in-packages` | Clients don't download this package |
 
@@ -64,7 +67,7 @@ Put `// netcheck: ok` at the end of a line, or in a comment of its own above it,
 
 It works from the code alone. It doesn't know what C++ does with a variable, what a mapper set in the editor, or that nobody uses that gun anymore.
 
-55 random results from UT2004, KFMod254 and Ballistic Weapons got checked against the code. Of the 30 it's surer about, 13 were real problems, 15 were true but nobody would notice, and 2 were wrong. Of the 25 hints, 2 were real, 16 harmless and 7 wrong. So read what it says before you change something.
+164 random results got checked against the code, from UT2004, KFMod254, Ballistic Weapons, Red Orchestra, Darkest Hour and a pile of ported weapons. Of the 84 it's surer about, 25 were real problems, 48 were true but nobody would notice, and 11 were wrong. Of the 80 hints, 5 were real, 50 harmless and 25 wrong. A good part of the wrong ones is fixed since then, but read what it says before you change something. That goes for the suggested fix too.
 
 It's made for UT2004, Killing Floor and Red Orchestra. UT99, Unreal, Unreal II and UT3 packages work as well, but the rules weren't tried in those games.
 

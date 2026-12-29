@@ -38,6 +38,12 @@ namespace NetCheck
             _CanBeSet = canBeSet;
         }
 
+        /// <summary>For a call, from and to this token: who can get True out of it, and who False.</summary>
+        public Func<int, int, (Sides True, Sides False)?> Answer;
+
+        /// <summary>What the function that was read gives back, when it's a bool.</summary>
+        public Sides ReturnsTrue, ReturnsFalse;
+
         /// <summary>Everybody spawns their own, so Role is ROLE_Authority on a client too.</summary>
         public bool IsAlone;
 
@@ -60,6 +66,8 @@ namespace NetCheck
                 int next = Statement( from, to, ref sides );
                 from = Math.Max( next, from + 1 );
             }
+            // Without a return it gives False
+            ReturnsFalse |= sides;
         }
 
         private int Statement( int i, int end, ref Sides sides )
@@ -147,7 +155,9 @@ namespace NetCheck
             if( t.Is( "return" ) )
             {
                 _Sides[i] = sides;
-                Condition( i + 1, to, sides );
+                var returned = Condition( i + 1, to, sides );
+                ReturnsTrue |= returned.True;
+                ReturnsFalse |= returned.False;
             }
             else Mark( i, to, sides );
             if( t.Is( "return" ) || t.Is( "break" ) || t.Is( "continue" ) || t.Is( "stop" ) ) sides = Sides.Nowhere;
@@ -222,13 +232,16 @@ namespace NetCheck
                 if( At( to - 2, "!=" ) ) return (sides & Sides.Server, sides);
                 if( At( to - 2, "==" ) ) return (sides, sides & Sides.Server);
             }
-            if( IsGame( from ) && At( from + 3, "." ) && At( from + 4, "isa" ) ) return (sides & Sides.Server, sides);
+            if( IsGame( from ) && At( from + 3, "." ) && At( from + 4, "isa" ) && At( from + 5, "(" ) && _Class.Close( from + 5 ) == to - 1 ) return (sides & Sides.Server, sides);
             // It's False on a dedicated server, unless the second parameter asks for it there too
             if( At( from, "effectisrelevant" ) && At( to - 1, ")" ) && At( to - 2, "false" ) && At( to - 3, "," ) ) return (sides & ~Sides.Dedicated, sides);
 
             if( _CanBeSet != null && _Tokens[from].Kind == TokenKind.Word )
             {
+                if( from + 1 == to && At( from, "true" ) ) return (sides, Sides.Nowhere);
+                if( from + 1 == to && At( from, "false" ) ) return (Sides.Nowhere, sides);
                 if( from + 1 == to ) return (sides & _CanBeSet( from ), sides);
+                if( from + 3 == to && At( from, "default" ) && At( from + 1, "." ) ) return (sides & _CanBeSet( from + 2 ), sides);
                 if( from + 3 == to && (At( from + 2, "none" ) || At( from + 2, "0" )) )
                 {
                     if( At( from + 1, "!=" ) || At( from + 1, ">" ) ) return (sides & _CanBeSet( from ), sides);
@@ -257,6 +270,8 @@ namespace NetCheck
                 var both = Compare( left, op, right, i >= 3 ? _Tokens[i - 3].Text : "" );
                 return (sides & both.True, sides & both.False);
             }
+            // if( !IsDebugModeAllowed() ) return;
+            if( Answer != null && At( to - 1, ")" ) && Answer( from, to ) is { } answer ) return (sides & answer.True, sides & answer.False);
             return (sides, sides);
         }
 

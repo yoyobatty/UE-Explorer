@@ -41,8 +41,11 @@ namespace NetCheck
                     if( wrong != null && !r.IsComplex && MayHaveOwner( c ) )
                     {
                         string name = wrong == "bnetowner" ? "bNetOwner" : "bNetInitial";
-                        Report( findings, "function-condition", Severity.Warning, c, r.Pos, r.Name.Length,
-                            $"{r.Name} is a function, and {name} is only set while the engine sends variables. The function is never sent.",
+                        // UActorChannel::ReceivedBunch turns bNetOwner on when the player's game sends something for this actor
+                        bool comesAndGoes = wrong == "bnetowner" && Chain( c ).Any( x => x.Replicated.Values.Any( o => o.Direction == Direction.ToServer ) );
+                        Report( findings, "function-condition", comesAndGoes ? Severity.Hint : Severity.Warning, c, r.Pos, r.Name.Length,
+                            comesAndGoes ? $"{r.Name} is a function, and the engine turns bNetOwner on and off while it sends and receives other things. The function gets lost now and then."
+                            : $"{r.Name} is a function, and {name} is only set while the engine sends variables. The function is never sent.",
                             "Use Role == ROLE_Authority alone. A function only goes to the player who owns the actor anyway." );
                     }
                     continue;
@@ -101,7 +104,7 @@ namespace NetCheck
                 Report( findings, "array-parameter", Severity.Error, c, f.Pos, f.Name.Length,
                     p.IsDynamicArray ? $"{p.Name} of {f.Name} is a dynamic array, it arrives empty."
                         : $"{p.Name} of {f.Name} is an array, only the first entry of it is sent.",
-                    "Put the array in a struct with a fixed size, or call the function once for each entry." );
+                    "Put the array in a struct with a fixed size and keep it small, one call has to fit in a packet of about 500 bytes. Or call the function once for each entry." );
             }
         }
 
@@ -231,15 +234,31 @@ namespace NetCheck
 
         private void CheckOtherSpawns( ICollection<ScriptClass> report, List<Finding> findings )
         {
+            var senders = new Dictionary<ScriptClass, List<Finding>>();
             foreach( var (f, spawned, token, _) in _Spawns )
             {
-                if( !report.Contains( f.Owner ) || SideAt( f, token ) is var side && !((side & Sides.Client) != 0 && side.HasFlag( Sides.Dedicated )) || !IsNetworked( f.Owner ) || !IsNetworked( spawned ) ) continue;
+                if( !report.Contains( f.Owner ) || SideAt( f, token ) is var side && !((side & Sides.Client) != 0 && side.HasFlag( Sides.Dedicated )) || !IsNetworked( f.Owner ) || !IsNetworked( spawned ) || _Alone.Contains( f.Owner ) ) continue;
                 // The server doesn't switch the guns of online players, their own game does
                 if( IsA( f.Owner, "inventory" ) && (f.Name.Equals( "PutDown", StringComparison.OrdinalIgnoreCase ) || f.Name.Equals( "BringUp", StringComparison.OrdinalIgnoreCase )) ) continue;
                 var t = f.Owner.Tokens[token];
-                Report( findings, "spawns-twice", Severity.Hint, f.Owner, t.Pos, t.Length,
+                var twice = Report( findings, "spawns-twice", Severity.Hint, f.Owner, t.Pos, t.Length,
                     $"Clients run this too, and the server sends them its own {Display( spawned )}. They end up with two.",
                     $"Only spawn it on the server (Role == ROLE_Authority), or give {Display( spawned )} RemoteRole=ROLE_None if everybody makes their own." );
+                var sender = Chain( spawned ).FirstOrDefault( x => x.Defaults.ContainsKey( "remoterole" ) );
+                if( sender == null || !report.Contains( sender ) ) continue;
+                if( !senders.TryGetValue( sender, out var list ) ) list = senders[sender] = new List<Finding>();
+                list.Add( twice );
+            }
+            // A whole pack of effects with one parent that sends them all, that's one problem
+            foreach( var pair in senders.Where( x => x.Value.Count > 10 ) )
+            {
+                var c = pair.Key;
+                findings.RemoveAll( pair.Value.Contains );
+                var one = Report( findings, "spawns-twice", Severity.Hint, c, c.NamePos, c.Name.Length,
+                    $"The server sends every {Display( c )} to the clients, and in {pair.Value.Count} places clients spawn their own as well. They end up with two of each.",
+                    "If clients should make their own, put RemoteRole=ROLE_None in the defaultproperties here, and spawn them on clients too where only the server does it now, or nobody sees those anymore." );
+                one.CanReplicate = false;
+                foreach( var x in pair.Value.OrderBy( x => x.Class.Path, StringComparer.OrdinalIgnoreCase ).ThenBy( x => x.Pos ).Take( 10 ) ) one.Related.Add( (x.Class, x.Pos, "One of them") );
             }
 
             foreach( var call in _Calls )

@@ -38,7 +38,7 @@ namespace NetCheck
             { "dynamic-array", "dynamic arrays never replicate" },
             { "needs-simulated", "gets sent, but the client skips it" },
             { "array-parameter", "arrays don't make it to the other side" },
-            { "function-condition", "its condition is never true" },
+            { "function-condition", "this condition doesn't work for functions" },
             { "no-netnotify", "never gets called without bNetNotify" },
             { "too-early", "clients don't have this value yet" },
             { "rounded-vector", "gets rounded to whole numbers" },
@@ -47,6 +47,9 @@ namespace NetCheck
             { "initial-only", "later changes never get sent" },
             { "not-an-actor", "only actors can replicate" },
             { "spawns-twice", "clients get two of these" },
+            { "owner-misses-sound", "the player who owns it never hears this" },
+            { "runs-twice", "clients do this twice" },
+            { "counts-apart", "clients miss this change" },
             { "pawn-timer", "doesn't run on other players' pawns" },
             { "no-local-player", "a dedicated server has no local player" },
             { "not-in-packages", "clients don't download this package" }
@@ -107,6 +110,8 @@ namespace NetCheck
         // Finding a path is something bots do
         private static readonly HashSet<string> ServerEvents = new HashSet<string> { "specialhandling", "specialcost", "suggestmovepreparation", "proceedwithmove", "possessedby",
             "lockonwarning", "takewaterdamage", "breathtimer", "attemptfire", "takedamage", "hearnoise", "seeplayer", "seemonster", "enemynotvisible" };
+        // The HUD calls these, and the stock HUD only gets loaded when something in the package mentions it
+        private static readonly HashSet<string> HudAsks = new HashSet<string> { "chargebar", "getammocount", "wantszoomfade" };
         private static readonly HashSet<string> StartEvents = new HashSet<string> { "prebeginplay", "beginplay", "postbeginplay", "postnetbeginplay", "setinitialstate", "reset" };
         private static readonly string[] Owned = { "controller", "pawn", "inventory", "playerreplicationinfo", "linkedreplicationinfo" };
         private static readonly string[] Effects = { "emitter", "xemitter", "effects", "projector" };
@@ -211,7 +216,30 @@ namespace NetCheck
         private bool IsClientOnly( ScriptClass c ) => IsA( c, ClientFamilies );
         private bool IsServerOnly( ScriptClass c ) => IsA( c, "gameinfo", "gamerules", "aicontroller", "accesscontrol", "mutator", "messagingspectator", "webapplication", "xwebquery" ) && !IsNetworked( c );
         // The player's own controller and pawn also run functions that aren't simulated
-        private bool IsAutonomous( ScriptClass c ) => IsA( c, "playercontroller", "pawn" ) && !IsA( c, "monster" );
+        private bool IsAutonomous( ScriptClass c ) => IsA( c, "playercontroller", "pawn" ) && !IsMonster( c );
+
+        private readonly Dictionary<ScriptClass, bool> _Monsters = new Dictionary<ScriptClass, bool>();
+
+        /// <summary>A pawn that no player ever plays as.</summary>
+        private bool IsMonster( ScriptClass c )
+        {
+            if( c == null || !IsA( c, "pawn" ) ) return false;
+            if( _Monsters.TryGetValue( c, out bool known ) ) return known;
+            string brain = Default( c, "controllerclass" )?.Trim( '\'' ).Split( '\'', '.' ).Last();
+            return _Monsters[c] = IsA( c, "monster" )
+                || !IsA( c, "vehicle" ) && !IsPlayed( c ) && brain != null && brain != "aicontroller" && (brain == "none" || IsA( Find( brain ), "aicontroller" ) && !IsA( Find( brain ), "bot" ));
+        }
+
+        /// <summary>A game mode has it for its players, or it has commands for them.</summary>
+        private bool IsPlayed( ScriptClass c )
+        {
+            _Players ??= new HashSet<string>( _Loaded.Select( x => x.Defaults.TryGetValue( "defaultplayerclassname", out string name ) ? name.Trim( '"' ).Split( '.' ).Last().ToLowerInvariant() : "" ) );
+            return _Family[c].Any( x => _Players.Contains( x.Name ) )
+                || Chain( c ).TakeWhile( x => !StockPawns.Contains( x.Name ) ).Any( x => x.Functions.Any( f => f.Flags.Contains( "exec" ) || !f.IsStateCode && DirectionOf( f ) == Direction.ToServer ) );
+        }
+
+        private HashSet<string> _Players;
+        private static readonly HashSet<string> StockPawns = new HashSet<string> { "pawn", "unrealpawn", "xpawn" };
 
         /// <summary>Unreal 3 writes reliable and server in front of the function, and only has variables in the block.</summary>
         private bool IsUnreal3 => Find( "worldinfo" ) != null;
@@ -261,6 +289,9 @@ namespace NetCheck
             CheckSpawns( report, findings );
             CheckSentValues( report, findings );
             CheckOtherSpawns( report, findings );
+            CheckOwnedSounds( report, findings );
+            CheckStarts( report, findings );
+            CheckCounters( report, findings );
             CheckPackages( report, findings );
             // Calling a function on Level.Game is one problem, not two
             var games = new HashSet<(ScriptClass, int)>( findings.Where( f => f.Rule == "no-game-on-clients" ).Select( f => (f.Class, f.Line) ) );
@@ -284,11 +315,75 @@ namespace NetCheck
             }
             ScriptFunction current = null;
             var reader = new SideReader( c, sides, canBeSet == null ? _Matters[c] : null, canBeSet == null ? (Func<int, Sides>)null : i => canBeSet( current, i ) ) { IsAlone = _Alone.Contains( c ) };
+            if( canBeSet != null ) reader.Answer = ( from, to ) => AnswerOf( c, from, to );
             foreach( var f in c.Functions )
             {
                 current = f;
                 reader.Read( f.From, f.To, f.IsStateCode );
             }
+        }
+
+        private Dictionary<(ScriptClass, int), Call> _CallAt;
+        private readonly List<ScriptFunction> _Reading = new List<ScriptFunction>();
+        private int _Circle = int.MaxValue;
+        private readonly Dictionary<ScriptFunction, (Sides True, Sides False)> _Answers = new Dictionary<ScriptFunction, (Sides, Sides)>();
+        private static readonly (Sides True, Sides False) Anything = (Sides.Both, Sides.Both);
+
+        /// <summary>IsDebugModeAllowed() is Level.NetMode == NM_Standalone somewhere else.</summary>
+        private (Sides True, Sides False)? AnswerOf( ScriptClass c, int from, int to )
+        {
+            int last = -1;
+            for( int i = from; i < to; ++i )
+            {
+                if( c.Tokens[i].Is( "(" ) || c.Tokens[i].Is( "[" ) )
+                {
+                    last = i - 1;
+                    i = c.Close( i );
+                }
+                else if( c.Tokens[i].Kind == TokenKind.Symbol && !c.Tokens[i].Is( "." ) ) return null;
+            }
+            if( last < from || !_CallAt.TryGetValue( (c, last), out var call ) || call.Target == null ) return null;
+            var targets = TargetsOf( call ).Take( 9 ).ToList();
+            if( targets.Count == 0 || targets.Count > 8 ) return null;
+            var all = (True: Sides.Nowhere, False: Sides.Nowhere);
+            foreach( var target in targets )
+            {
+                var one = AnswerOf( target );
+                // Whoever skips the function gets False
+                var runs = call.IsForeign || target.IsStatic ? Sides.Both : CanRun( target );
+                all = (all.True | one.True & runs, all.False | one.False | ~runs & Sides.Both);
+            }
+            return all;
+        }
+
+        private (Sides True, Sides False) AnswerOf( ScriptFunction f )
+        {
+            if( f.IsNative || f.IsEmpty || f.ReturnType != "bool" || f.To - f.From > 80 || !_Whole.Contains( f.Owner ) ) return Anything;
+            // A mod can put something else in a delegate, or in a hook that's only there to be changed
+            if( f.Flags.Contains( "delegate" ) || f.To - f.From <= 3 && !f.IsStatic && !f.Flags.Contains( "final" ) && !f.Flags.Contains( "private" ) ) return Anything;
+            if( _Answers.TryGetValue( f, out var known ) ) return known;
+            int open = _Reading.IndexOf( f );
+            if( open >= 0 )
+            {
+                _Circle = Math.Min( _Circle, open );
+                return Anything;
+            }
+            int at = _Reading.Count;
+            _Reading.Add( f );
+            var c = f.Owner;
+            var reader = new SideReader( c, new Sides[c.Tokens.Length], null, i => CanBeSet( f, i ) ) { IsAlone = _Alone.Contains( c ), Answer = ( from, to ) => AnswerOf( c, from, to ) };
+            reader.Read( f.From, f.To, false );
+            _Reading.RemoveAt( at );
+            // Functions that call each other in a circle, the first one can't know more than the others
+            bool isCircle = _Circle <= at;
+            if( _Circle >= at ) _Circle = int.MaxValue;
+            return _Answers[f] = isCircle ? Anything : (reader.ReturnsTrue, reader.ReturnsFalse);
+        }
+
+        private Sides CanBeSet( ScriptFunction f, int i )
+        {
+            string name = f.Owner.Tokens[i].Text;
+            return f.Locals.ContainsKey( name ) ? PossibleLocal( f, name ) : FindVar( f.Owner, name ) is { } v ? Possible( v ) : Sides.Both;
         }
 
         /// <summary>// netcheck: ok on the line, or on the one above it.</summary>
@@ -317,6 +412,12 @@ namespace NetCheck
             for( int i = f.From; i < f.To; ++i )
             {
                 var t = tokens[i];
+                // That's the size of the array, nothing in it gets used
+                if( t.Is( "arraycount" ) && i + 1 < f.To && tokens[i + 1].Is( "(" ) )
+                {
+                    i = f.Owner.Close( i + 1 );
+                    continue;
+                }
                 bool starts = t.Kind == TokenKind.Word && !(i > f.From && tokens[i - 1].Is( "." ));
                 if( starts ) ReadChain( f, i, f.To );
             }
@@ -358,6 +459,16 @@ namespace NetCheck
                     result = tokens[next].Text.Split( '.' ).Last();
                     isStatic = true;
                     ++next;
+                }
+                // class<Weapon>( WeaponClass ).static.Something()
+                else if( first && name == "class" && next + 3 < end && tokens[next].Is( "<" ) && tokens[next + 1].Kind == TokenKind.Word )
+                {
+                    int open = next + 2;
+                    while( open + 1 < end && (tokens[open].Is( "." ) || tokens[open].Kind == TokenKind.Word) ) ++open;
+                    if( !tokens[open].Is( ">" ) || !tokens[open + 1].Is( "(" ) ) return;
+                    result = tokens[open - 1].Text;
+                    isStatic = true;
+                    next = self.Close( open + 1 ) + 1;
                 }
                 else if( first && next < end && tokens[next].Kind == TokenKind.Name ) return;    // Texture'Some.Thing'
                 else if( first && name == "self" ) result = self.Name;
@@ -504,9 +615,8 @@ namespace NetCheck
 
         #region Who runs what
 
-        /// <summary>Draws things for ShowDebug and the like, nobody plays with that on.</summary>
-        /// <summary>The single player ladder.</summary>
-        private static bool IsOffline( ScriptClass c ) => c.Name.StartsWith( "ut2sp_" );
+        /// <summary>The single player ladder and the level behind the menu.</summary>
+        private static bool IsOffline( ScriptClass c ) => c.Name.StartsWith( "ut2sp_" ) || c.Name.StartsWith( "intro_" );
 
         private static bool IsDebug( ScriptFunction f ) => f.Name.IndexOf( "debug", StringComparison.OrdinalIgnoreCase ) >= 0 || f.Name.Equals( "DrawRoute", StringComparison.OrdinalIgnoreCase );
 
@@ -519,7 +629,7 @@ namespace NetCheck
         /// <summary>The clients that have this actor at all.</summary>
         // Somebody who plays a monster runs all of it on their own game, so only the others can miss something
         private Sides Audience( ScriptClass c ) =>
-            IsA( c, "playercontroller", "inventory", "weaponfire" ) ? Sides.Owner : IsA( c, "monster" ) ? Sides.Others : Sides.Client;
+            IsA( c, "playercontroller", "inventory", "weaponfire" ) ? Sides.Owner : IsMonster( c ) ? Sides.Others : Sides.Client;
 
         // ProcessState and GotoState aren't sent, clients only get to a state if something they run goes there
         private readonly Dictionary<string, List<(ScriptClass On, Sides Sides)>> _Entries = new Dictionary<string, List<(ScriptClass, Sides)>>();
@@ -626,7 +736,7 @@ namespace NetCheck
             if( _Fixed.Count > 0 ) NarrowDown();
         }
 
-        private readonly HashSet<ScriptClass> _Alone = new HashSet<ScriptClass>();
+        private readonly HashSet<ScriptClass> _Alone = new HashSet<ScriptClass>(), _MadeByClients = new HashSet<ScriptClass>();
         private readonly HashSet<ScriptVar> _Fixed = new HashSet<ScriptVar>();
 
         private void NarrowDown()
@@ -636,9 +746,23 @@ namespace NetCheck
             FindStates();
             foreach( var x in possible ) _Possible[x.Key] = x.Value;
             foreach( var x in exists ) _Exists[x.Key] = x.Value;
+            // The first time around nobody has looked into functions like HasAuthority() yet, that's too early to tell
+            if( _CallAt != null )
+            {
+                var made = _Whole.Where( IsMadeByClients ).ToList();
+                _Alone.ExceptWith( _MadeByClients );
+                _MadeByClients.Clear();
+                _MadeByClients.UnionWith( made.Where( _Alone.Add ).ToList() );
+            }
+            _Answers.Clear();
+            if( _CallAt == null )
+            {
+                _CallAt = new Dictionary<(ScriptClass, int), Call>();
+                foreach( var call in _Calls ) _CallAt[(call.In.Owner, call.Token)] = call;
+            }
             foreach( var c in _Loaded )
             {
-                ReadSides( c, ( f, i ) => f.Locals.ContainsKey( c.Tokens[i].Text ) ? PossibleLocal( f, c.Tokens[i].Text ) : FindVar( c, c.Tokens[i].Text ) is { } v ? Possible( v ) : Sides.Both );
+                ReadSides( c, CanBeSet );
             }
             FindWhoRunsWhat();
         }
@@ -715,6 +839,19 @@ namespace NetCheck
             return sides == Sides.Nowhere ? Sides.Both : sides;
         }
 
+        /// <summary>Only the player's own game spawns it. What you spawn yourself is yours, so all its functions run.</summary>
+        private bool IsMadeByClients( ScriptClass c )
+        {
+            if( !IsA( c, "actor" ) || !IsNetworked( c ) || IsPlaced( c ) || IsA( c, "controller", "pawn", "inventory" ) ) return false;
+            var sides = Sides.Nowhere;
+            foreach( var x in _Family[c] )
+            {
+                if( Mentioned.Contains( x.Name ) ) return false;
+                foreach( var s in _SpawnsOf[x] ) sides |= SideAt( s.In, s.Token );
+            }
+            return (sides & Sides.Client) != 0 && !sides.HasFlag( Sides.Dedicated );
+        }
+
         private HashSet<string> _Mentioned;
 
         /// <summary>The classes that show up in other places than Spawn( class'This' ).</summary>
@@ -736,9 +873,9 @@ namespace NetCheck
                         if( isClass && i + 1 < c.Tokens.Length && c.Tokens[i + 1].Is( "." ) || isClass && i > 2 && c.Tokens[i - 3].Text.EndsWith( "actors" ) ) continue;
                         _Mentioned.Add( t.Text.Trim( '"' ).ToLowerInvariant().Split( '.' ).Last() );
                     }
-                    foreach( string value in c.Defaults.Values )
+                    foreach( string value in c.Defaults.Values.Concat( c.ObjectDefaults ) )
                     {
-                        foreach( string part in value.Split( '\'', '"', '(', ')', ',', '=' ) ) _Mentioned.Add( part.Split( '.' ).Last() );
+                        foreach( string part in value.Split( '\'', '"', '(', ')', ',', '=' ) ) _Mentioned.Add( part.Split( '.' ).Last().Trim().ToLowerInvariant() );
                     }
                 }
                 return _Mentioned;
@@ -804,16 +941,25 @@ namespace NetCheck
                 _CallsIn = _Calls.ToLookup( c => c.In );
                 _CallsOf = _Calls.Where( c => c.Target != null ).ToLookup( c => c.Target );
             }
-            var queue = new Queue<ScriptFunction>();
+            var queue = new Queue<(ScriptFunction, ScriptClass)>();
+            // Which class it runs in, with everything below that. When one melee gun fires on clients, the other guns with the same parent still don't
+            var runsIn = new Dictionary<ScriptFunction, Dictionary<ScriptClass, Sides>>();
 
-            void Add( ScriptFunction f, Sides sides )
+            void AddFor( ScriptFunction f, ScriptClass self, Sides sides )
             {
                 sides &= CanRun( f );
-                _Runs.TryGetValue( f, out var old );
-                if( (old | sides) == old ) return;
-                _Runs[f] = old | sides;
-                queue.Enqueue( f );
+                if( !runsIn.TryGetValue( f, out var known ) ) known = runsIn[f] = new Dictionary<ScriptClass, Sides>();
+                // It's in so many by now that they may as well all count
+                if( self != f.Owner && (known.Count > 40 || IsA( f.Owner, self.Name )) ) self = f.Owner;
+                known.TryGetValue( self, out var old );
+                var covered = old;
+                foreach( var x in known ) if( (sides & ~covered) != 0 && x.Key != self && IsA( self, x.Key.Name ) ) covered |= x.Value;
+                if( (sides & ~covered) == 0 ) return;
+                known[self] = old | sides;
+                _Runs[f] |= sides;
+                queue.Enqueue( (f, self) );
             }
+            void Add( ScriptFunction f, Sides sides ) => AddFor( f, f.Owner, sides );
 
             foreach( var f in _Loaded.SelectMany( c => c.Functions ) )
             {
@@ -834,7 +980,7 @@ namespace NetCheck
                 else if( f.Flags.Contains( "exec" ) ) Add( f, IsA( f.Owner, "adminbase", "cheatmanager" ) ? Sides.Server : Sides.Owner );
                 // Clients only have a timer if something they run starts it
                 else if( name == "timer" && !f.IsStateCode ) Add( f, Sides.Server );
-                else if( f.IsStateCode || f.Flags.Contains( "event" ) || !_Called.Contains( name ) || IsEngineEvent( f ) )
+                else if( f.IsStateCode || f.Flags.Contains( "event" ) || !_Called.Contains( name ) || HudAsks.Contains( name ) || IsEngineEvent( f ) )
                 {
                     // The engine only calls the simulated ones on a client
                     Add( f, Sides.Both );
@@ -843,20 +989,22 @@ namespace NetCheck
 
             while( queue.Count > 0 )
             {
-                var f = queue.Dequeue();
+                var (f, self) = queue.Dequeue();
                 foreach( var call in _CallsIn[f] )
                 {
-                    var side = SideAt( call );
+                    var side = runsIn[f][self] & _Sides[f.Owner][call.Token] & Through( call.Via );
                     if( side == Sides.Nowhere ) continue;
+                    var on = call.IsForeign ? call.On : self;
                     foreach( var target in TargetsOf( call ) )
                     {
+                        if( !call.IsForeign && !call.IsSuper && !Related( target.Owner, self ) ) continue;
                         var direction = call.IsSuper ? Direction.None : DirectionOf( target );
                         var there = side;
                         if( direction == Direction.ToServer && (side & Sides.Client) != 0 ) there = Sides.Server;
                         else if( direction == Direction.ToClient && (side & Sides.Server) != 0 && MayHaveOwner( target.Owner ) ) there = Sides.Owner;
                         // A new pawn isn't the player's own yet at this point, so clients skip what isn't simulated
                         if( BeforeOwned.Contains( f.Name.ToLowerInvariant() ) && !target.IsSimulated && IsA( target.Owner, "pawn" ) ) there &= Sides.Server;
-                        Add( target, there );
+                        AddFor( target, on != null && IsA( on, target.Owner.Name ) ? on : target.Owner, there );
                     }
                 }
             }
@@ -936,6 +1084,9 @@ namespace NetCheck
 
         private bool Related( ScriptClass a, ScriptClass b ) => IsA( a, b.Name ) || IsA( b, a.Name );
 
+        /// <summary>PostRender2D isn't one of them, everybody who sees a pawn draws its health bar with that.</summary>
+        private static readonly HashSet<string> OwnScreen = new HashSet<string> { "drawhud", "displaydebug", "renderoverlays", "drawcrosshair", "specialdrawcrosshair", "drawweaponinfo" };
+
         private Sides CanRun( ScriptFunction f )
         {
             var all = Sides.Server | Audience( f.Owner );
@@ -950,7 +1101,9 @@ namespace NetCheck
             // State code needs a simulated state on every client, the player's own pawn too (AActor::ProcessState)
             if( f.IsStateCode && IsNetworked( f.Owner ) && !f.IsSimulated ) return Sides.Server;
             if( f.IsStatic ) return Sides.Both;
-            if( !IsNetworked( f.Owner ) || f.IsSimulated || f.IsNative ) return all;
+            // What you see on the screen is drawn by your own game
+            if( (IsA( f.Owner, "inventory" ) || IsA( f.Owner, "pawn" ) && OwnScreen.Contains( f.Name.ToLowerInvariant() )) && f.Params.Any( p => p.Type == "canvas" ) ) all &= Sides.Host | Sides.Owner;
+            if( !IsNetworked( f.Owner ) || _Alone.Contains( f.Owner ) || f.IsSimulated || f.IsNative ) return all;
             // On other clients a player's pawn is only a copy, those skip it
             if( IsAutonomous( f.Owner ) || DirectionOf( f ) == Direction.ToClient ) return all & (Sides.Server | Sides.Owner);
             return all & Sides.Server;
@@ -1005,7 +1158,7 @@ namespace NetCheck
                 var r = c.Replicated.Values.First();
                 Report( findings, "never-sent", IsUE3 ? Severity.Hint : Severity.Warning, c, r.Pos, r.Name.Length,
                     $"{Display( c )} has a replication block, but its RemoteRole is ROLE_None. Clients never get this actor, so nothing in the block is sent.",
-                    "Set RemoteRole=ROLE_SimulatedProxy in defaultproperties, and bAlwaysRelevant=True if everybody has to have it. If every player's game spawns its own, the block can go." );
+                    "Set RemoteRole=ROLE_SimulatedProxy in defaultproperties, and bAlwaysRelevant=True if everybody has to have it. That sends the position once, an actor that script keeps moving needs ROLE_DumbProxy or bUpdateSimulatedPosition=True. If every player's game spawns its own, the block can go." );
             }
         }
 
@@ -1028,13 +1181,13 @@ namespace NetCheck
 
         private void CheckSimulated( ScriptClass c, List<Finding> findings )
         {
-            if( !IsNetworked( c ) || IsAutonomous( c ) ) return;
+            if( !IsNetworked( c ) || IsAutonomous( c ) || IsOffline( c ) ) return;
             foreach( var f in c.Functions )
             {
                 if( f.IsStateCode || f.IsSimulated || f.IsNative || f.IsStatic || f.IsEmpty || f.Flags.Contains( "delegate" ) || DirectionOf( f ) != Direction.None ) continue;
                 if( f.Flags.Contains( "exec" ) && IsA( c, "inventory" ) )
                 {
-                    if( Uses( f, "nm_standalone" ) ) continue;
+                    if( Uses( f, "nm_standalone" ) || IsForOffline( f ) ) continue;
                     // The compiler only takes the ones that are new in this class, and not the ones in a state
                     bool isNew = c.Functions.Any( x => x.State == null && x.Name == f.Name ) && FindFunction( ParentOf( c ), f.Name ) == null;
                     var exec = Report( findings, "exec-does-nothing", Severity.Hint, c, f.Pos, f.Name.Length,
@@ -1053,7 +1206,7 @@ namespace NetCheck
                 // It ends itself on a client, or the server's explosion gets sent, so this one is meant to be for the server
                 if( !DoesSomething( f ) || c.NamesUsed.Contains( "btearoff" ) || _Spawns.Any( s => s.In == f && IsNetworked( s.Class ) ) ) continue;
                 // Losing the damage on a client is fine, the server does that. Losing what you see and hear isn't.
-                bool shows = (IsVisible( f ) || IsVisible( parent )) && !IsUnused( c );
+                bool shows = (IsVisible( f, c ) || IsVisible( parent, c )) && !IsUnused( c );
                 if( !shows && !_AccessesIn[parent].Any( a => a.IsWrite && (_Sides[parent.Owner][a.Token] & Sides.Client) != 0 ) ) continue;
                 // A timer that nobody starts doesn't help
                 var starter = f.Name.Equals( "timer", StringComparison.OrdinalIgnoreCase )
@@ -1062,6 +1215,7 @@ namespace NetCheck
                     $"{f.Name} is simulated in {Display( parent.Owner )} but not here, so clients run neither version of it.",
                     "Put simulated in front of it"
                     + (starter != null ? $", and in front of {starter.Name}, which starts it" : "") + ". "
+                    + "Look at the values it uses first, clients only have what was sent to them. "
                     + (Uses( f, "game" ) ? "Keep what uses Level.Game behind Role == ROLE_Authority, clients don't have that." : "If only the server should run it, check Role == ROLE_Authority inside.") );
             }
         }
@@ -1075,11 +1229,15 @@ namespace NetCheck
         // The server does the damage and counts the ammo, and only the server resets a round
         private static readonly HashSet<string> NotForClients = new HashSet<string> { "reset", "consumeammo", "displaydebug", "hurtradius", "targetedhurtradius", "takedamage" };
 
-        private bool IsVisible( ScriptFunction f )
+        private bool IsVisible( ScriptFunction f, ScriptClass c )
         {
             for( int i = f.From; i < f.To; ++i )
             {
-                if( Visible.Contains( f.Owner.Tokens[i].Text ) && (_Sides[f.Owner][i] & Sides.Client) != 0 ) return true;
+                if( !Visible.Contains( f.Owner.Tokens[i].Text ) || (_Sides[f.Owner][i] & Sides.Client) == 0 ) continue;
+                if( !f.Owner.Tokens[i].Is( "settimer" ) ) return true;
+                // Starting a timer that's for the server isn't something you'd miss
+                var timer = FindFunction( c, "timer", f.State );
+                if( timer != null && !timer.IsEmpty && (timer.IsSimulated || FindFunction( ParentOf( timer.Owner ), "timer", f.State ) is { IsSimulated: true, IsEmpty: false }) ) return true;
             }
             return false;
         }
@@ -1088,6 +1246,23 @@ namespace NetCheck
         {
             for( int i = f.From; i < f.To; ++i ) if( f.Owner.Tokens[i].Is( word ) ) return true;
             return false;
+        }
+
+        /// <summary>A debug command that stops right away when you're online.</summary>
+        private bool IsForOffline( ScriptFunction f )
+        {
+            var c = f.Owner;
+            bool any = false;
+            for( int i = f.From; i < f.To; ++i )
+            {
+                if( c.Tokens[i].Is( "if" ) && i + 1 < f.To && c.Tokens[i + 1].Is( "(" ) ) i = c.Close( i + 1 );
+                else if( IsAssign( c.Tokens[i] ) || c.Tokens[i].Is( "(" ) )
+                {
+                    if( _Sides[c][i] != Sides.Nowhere ) return false;
+                    any = true;
+                }
+            }
+            return any;
         }
 
         /// <summary>Would it call or change anything on a client if clients ran it?</summary>
@@ -1210,7 +1385,7 @@ namespace NetCheck
             }
             foreach( var f in _Loaded.SelectMany( c => c.Functions ).Where( f => Fits( f.Owner, f.Name ) ) )
             {
-                yield return $"{f.Title}: runs on {Who( CanRun( f ) )}, replicated: {DirectionOf( f )}";
+                yield return $"{f.Title}: runs on {Who( _Runs.TryGetValue( f, out var runs ) ? runs : CanRun( f ) )}, replicated: {DirectionOf( f )}";
                 foreach( var call in _CallsOf[f] ) yield return $"  {Line( call.In, call.Token )} calls it on: {Who( SideAt( call ) )}";
             }
         }
@@ -1267,7 +1442,8 @@ namespace NetCheck
                     .OrderBy( x => ReadAt( x ).HasFlag( Sides.Dedicated ) || IsUnused( x.In ) ).FirstOrDefault();
                 if( serverWrite != null && clientRead != null && replicated == null )
                 {
-                    var sure = !onlyAtStart && !IsUnused( v.Owner ) && !ReadAt( clientRead ).HasFlag( Sides.Dedicated ) && !IsDebug( clientRead.In ) && !IsUnused( clientRead.In ) && !IsOffline( clientRead.In.Owner );
+                    // The C++ code may set it on both sides
+                    var sure = !onlyAtStart && !v.Owner.IsNative && !IsUnused( v.Owner ) && !ReadAt( clientRead ).HasFlag( Sides.Dedicated ) && !IsDebug( clientRead.In ) && !IsUnused( clientRead.In ) && !IsOffline( clientRead.In.Owner );
                     string who = forOthers ? "the clients of the other players" : "clients";
                     string see = onlyAtStart ? "Online players only see what it was at the start"
                         : forOthers ? "The other players only see its default value" : "Online players only see its default value";
@@ -1305,6 +1481,9 @@ namespace NetCheck
         /// <summary>Actor.TakeDamage doesn't run on clients, but the one of a Pawn does.</summary>
         private bool HasClientVersion( ScriptFunction f ) =>
             _Family[f.Owner].Any( c => c != f.Owner && FindFunction( c, f.Name ) is { } x && x.Owner == c && (CanRun( x ) & Sides.Client) != 0 );
+
+        /// <summary>It may well be one that this client spawned itself, and those run everything.</summary>
+        private bool ClientsMake( ScriptClass c ) => c != null && c.Name != "actor" && _Family[c].Append( c ).Any( x => _SpawnsOf[x].Any( s => (SideAt( s.In, s.Token ) & Sides.Client) != 0 ) );
 
         private static int Pos( Access a ) => a.In.Owner.Tokens[a.Token].Pos;
         private static string Place( Access a ) => $"{Display( a.In.Owner )}.{a.In.Title}, line {a.In.Owner.LineOf( Pos( a ) )}";
@@ -1346,7 +1525,7 @@ namespace NetCheck
                 var target = call.Target;
                 var direction = DirectionOf( target );
                 if( IsClient( side ) && direction == Direction.None && !target.IsSimulated && !_Forgotten.Contains( target ) && !HasStateVersion( call, side ) && (CanRun( target ) & side) == 0 && !IsStub( target )
-                    && !(call.IsForeign && HasClientVersion( target )) )
+                    && !(call.IsForeign && (HasClientVersion( target ) || ClientsMake( call.On ))) )
                 {
                     bool serverDoesIt = _CallsOf[target].Any( x => (SideAt( x ) & Sides.Server) != 0 );
                     Report( findings, "call-does-nothing", IsUnused( call.In ) || serverDoesIt ? Severity.Hint : Severity.Warning, c, token.Pos, token.Length,
