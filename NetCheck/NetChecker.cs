@@ -97,7 +97,7 @@ namespace NetCheck
         private readonly HashSet<ScriptClass> _SetsRemoteRole = new HashSet<ScriptClass>(), _SetsOwner = new HashSet<ScriptClass>();
 
         // Only clients (and whoever hosts a listen server) have these
-        private static readonly string[] ClientFamilies = { "hud", "interaction", "guicomponent", "localmessage", "playerinput", "guicontroller", "console" };
+        private static readonly string[] ClientFamilies = { "hud", "interaction", "guicomponent", "localmessage", "playerinput", "guicontroller", "console", "scoreboard", "fontinfo", "menu" };
         // The engine asks for these on clients only
         private static readonly HashSet<string> ClientEvents = new HashSet<string>
         {
@@ -212,6 +212,9 @@ namespace NetCheck
         private bool IsServerOnly( ScriptClass c ) => IsA( c, "gameinfo", "gamerules", "aicontroller", "accesscontrol", "mutator", "messagingspectator", "webapplication", "xwebquery" ) && !IsNetworked( c );
         // The player's own controller and pawn also run functions that aren't simulated
         private bool IsAutonomous( ScriptClass c ) => IsA( c, "playercontroller", "pawn" ) && !IsA( c, "monster" );
+
+        /// <summary>Unreal 3 writes reliable and server in front of the function, and only has variables in the block.</summary>
+        private bool IsUnreal3 => Find( "worldinfo" ) != null;
 
         private Direction DirectionOf( ScriptFunction f )
         {
@@ -1036,9 +1039,10 @@ namespace NetCheck
                     bool isNew = c.Functions.Any( x => x.State == null && x.Name == f.Name ) && FindFunction( ParentOf( c ), f.Name ) == null;
                     var exec = Report( findings, "exec-does-nothing", Severity.Hint, c, f.Pos, f.Name.Length,
                         $"{f.Name} is an exec function in an actor that clients only have a copy of, and it isn't simulated or replicated. Typing or binding it does nothing online.",
-                        isNew ? $"replication {{ reliable if (Role < ROLE_Authority) {f.Name}; }} sends it to the server. Or make it simulated if the client should run it."
+                        isNew && IsUnreal3 ? $"Call a reliable server function from it. Or make it simulated if the client should run it."
+                        : isNew ? $"replication {{ reliable if (Role < ROLE_Authority) {f.Name}; }} sends it to the server. Or make it simulated if the client should run it."
                             : "Make it simulated if the client should run it. If it's for the server, call a new replicated function from it." );
-                    exec.CanReplicate = isNew;
+                    exec.CanReplicate = isNew && !IsUnreal3;
                     continue;
                 }
                 // Clients don't follow the server into the state, they stay with what they had
@@ -1271,7 +1275,7 @@ namespace NetCheck
                         $"{v.Name} is set on the server ({Place( serverWrite )}) and used on {who} ({Place( clientRead )}), but it's never sent. {see}.",
                         LostSimulated( serverWrite.In, !v.IsDynamicArray )
                             ?? (v.IsDynamicArray ? "Dynamic arrays can't be replicated. Use a fixed size array, or send the entries with a replicated function."
-                            : $"replication {{ reliable if (bNetDirty && Role == ROLE_Authority) {v.Name}; }}" + AlsoNeeds( v.Owner, IsLate( serverWrite ) )) );
+                            : $"replication {{ {(IsUnreal3 ? "" : "reliable ")}if (bNetDirty && Role == ROLE_Authority) {v.Name}; }}" + AlsoNeeds( v.Owner, IsLate( serverWrite ) )) );
                     f.CanReplicate = !v.IsDynamicArray;
                     f.Related.Add( (serverWrite.In.Owner, Pos( serverWrite ), "The server sets it here") );
                     f.Related.Add( (clientRead.In.Owner, Pos( clientRead ), "Clients use it here") );
@@ -1283,7 +1287,7 @@ namespace NetCheck
                     var sure = IsServer( ReadAt( serverRead ) );
                     var f = Report( findings, "needs-server-function", sure ? Severity.Warning : Severity.Hint, v.Owner, v.Pos, v.Name.Length,
                         $"{v.Name} is only set on the player's own game ({Place( clientWrite )}), but the server uses it too ({Place( serverRead )}). The server never hears about the change.",
-                        $"Send it with a function: reliable if (Role < ROLE_Authority) ServerSet{v.Name};" );
+                        IsUnreal3 ? $"Send it with a function: reliable server function ServerSet{v.Name}(...)" : $"Send it with a function: reliable if (Role < ROLE_Authority) ServerSet{v.Name};" );
                     f.Related.Add( (clientWrite.In.Owner, Pos( clientWrite ), "The client sets it here") );
                     f.Related.Add( (serverRead.In.Owner, Pos( serverRead ), "The server uses it here") );
                 }
@@ -1322,8 +1326,10 @@ namespace NetCheck
                 // Clients call it themselves, so it's just the name
                 if( toClient && _CallsOf[f].Any( x => (SideAt( x ) & Sides.Client) != 0 ) ) continue;
                 var finding = Report( findings, "not-in-block", toServer && (SideAt( call ) & ~from) == 0 ? Severity.Warning : Severity.Hint, c, f.Pos, f.Name.Length,
-                    $"{f.Name} sounds like it runs on the {(toServer ? "server" : "player's own game")}, but it isn't in a replication block. {(toServer && CanRun( f ) == Sides.Server ? "Clients that call it get nothing" : SideAt( call ) == Sides.Host ? "Only a player who hosts the game gets there, online players never run it" : "It runs wherever it's called")}.",
-                    $"replication {{ reliable if ({(toServer ? "Role < ROLE_Authority" : "Role == ROLE_Authority")}) {f.Name}; }}" );
+                    $"{f.Name} sounds like it runs on the {(toServer ? "server" : "player's own game")}, but it {(IsUnreal3 ? $"doesn't say {(toServer ? "server" : "client")} in front of function" : "isn't in a replication block")}. {(toServer && CanRun( f ) == Sides.Server ? "Clients that call it get nothing" : SideAt( call ) == Sides.Host ? "Only a player who hosts the game gets there, online players never run it" : "It runs wherever it's called")}.",
+                    IsUnreal3 ? $"reliable {(toServer ? "server" : "client")} function {f.Name}"
+                    : $"replication {{ reliable if ({(toServer ? "Role < ROLE_Authority" : "Role == ROLE_Authority")}) {f.Name}; }}" );
+                finding.CanReplicate = !IsUnreal3;
                 finding.Related.Add( (call.In.Owner, call.In.Owner.Tokens[call.Token].Pos, "Called here") );
                 _Forgotten.Add( f );
             }

@@ -66,6 +66,8 @@ It works from the code alone. It doesn't know what C++ does with a variable, wha
 
 55 random results from UT2004, KFMod254 and Ballistic Weapons got checked against the code. Of the 30 it's surer about, 13 were real problems, 15 were true but nobody would notice, and 2 were wrong. Of the 25 hints, 2 were real, 16 harmless and 7 wrong. So read what it says before you change something.
 
+It's made for UT2004, Killing Floor and Red Orchestra. UT99, Unreal, Unreal II and UT3 packages work as well, but the rules weren't tried in those games.
+
 It misses things too. With variables taken out of the stock replication blocks one at a time, it noticed 185 of 304. A lot of the rest only matter to C++ code, so you can't see them in the script.
 
 The rules were also tried in a real game, a dedicated server with a client. That test is `Tools/NetCheck/tests/test_proof.py` in the UT2004 repo.
