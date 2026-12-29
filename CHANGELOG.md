@@ -6,6 +6,7 @@
 * Arrays, inline objects and native names no longer go missing, it looks them up in the other packages of the game.
 * Opens compressed UE3 packages. The hex viewer saves your changes in an unpacked copy, the game can load that one too.
 * Added a dark mode (Tools > Dark Mode).
+* Added Tools > Check Networking (Ctrl+Shift+N). It lists code that works offline but not online, like a variable that never gets sent to clients, and tells you how to fix it.
 * Added Tools > Show Decompiler Notes, for the `// End:0x44` comments. They are off by default.
 * Exporting the original scripts adds the defaultproperties.
 * The command line export works with Killing Floor and Red Orchestra packages, loads the natives table before the package, and `-silent` closes the program after the export is done.

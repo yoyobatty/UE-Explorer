@@ -486,6 +486,8 @@ namespace UEExplorer.UI.Tabs
             ProgressStatus.SetStatus( Resources.INITIALIZING_UI );
             exportDecompiledClassesToolStripMenuItem.Click += _OnExportClassesClick;
             exportScriptClassesToolStripMenuItem.Click += _OnExportScriptsClick;
+            _CheckNetworkingItem.Click += (_, _) => CheckNetworking();
+            _Tools_StripDropDownButton.DropDownItems.Insert( _Tools_StripDropDownButton.DropDownItems.IndexOf( toolStripMenuItem1 ) + 1, _CheckNetworkingItem );
             
             InitializeTabs();
 
@@ -525,6 +527,7 @@ namespace UEExplorer.UI.Tabs
             else
             {
                 findInClassesToolStripMenuItem.Enabled = true;
+                _CheckNetworkingItem.Enabled = true;
             }
 
             if (_UnrealPackage.Imports == null || _UnrealPackage.Imports.Count == 0)
@@ -1183,6 +1186,11 @@ namespace UEExplorer.UI.Tabs
                     addItem( "View Decompiled Code", "DECOMPILED" );
                 }
 
+                if( @class?.ExportTable != null )
+                {
+                    addItem( "Check Networking", "NETWORKING" );
+                }
+
                 if( uStruct.ScriptText != null )
                 {
                     addItem( Resources.NodeItem_ViewScript, "SCRIPT" );
@@ -1514,6 +1522,10 @@ namespace UEExplorer.UI.Tabs
                         break;
                     }
 
+                    case "NETWORKING":
+                        CheckNetworking( obj as UClass );
+                        break;
+
                     case "DECOMPILED":
                         if( obj != null )
                         {
@@ -1728,6 +1740,7 @@ namespace UEExplorer.UI.Tabs
             viewBufferToolStripMenuItem.ShortcutKeys = isSelected ? _ViewBufferShortcutKeys : Keys.None;
             findInClassesToolStripMenuItem.ShortcutKeys = isSelected ? _FindInClassesShortcutKeys : Keys.None;
             findInDocumentToolStripMenuItem.ShortcutKeys = isSelected ? _FindInDocumentShortcutKeys : Keys.None;
+            _CheckNetworkingItem.ShortcutKeys = isSelected ? Keys.Control | Keys.Shift | Keys.N : Keys.None;
         }
 
         private struct BufferData
@@ -2444,6 +2457,79 @@ namespace UEExplorer.UI.Tabs
                 TextEditorPanel.TextEditor.ScrollTo( findResult.TextLine, findResult.TextColumn );
                 TextEditorPanel.TextEditor.Select( findResult.TextIndex, findText.Length );
             };
+        }
+
+        private readonly ToolStripMenuItem _CheckNetworkingItem = new ToolStripMenuItem( "Check &Networking" )
+        {
+            Enabled = false,
+            ShortcutKeys = Keys.Control | Keys.Shift | Keys.N,
+            ToolTipText = "Finds code that works offline but not online, like variables and functions that need replication"
+        };
+
+        private TabPage _NetworkTab;
+
+        /// <summary>
+        /// Lists the code that won't work online. It always reads the whole package, the classes use each other.
+        /// </summary>
+        private void CheckNetworking( UClass uClass = null )
+        {
+            var classes = _ClassesList.OfType<UClass>().Where( c => c.Name != "None" ).ToList();
+            using var check = new NetworkCheck( _UnrealPackage );
+            List<NetCheck.Finding> findings;
+            ProgressStatus.SaveStatus();
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                findings = check.Run( classes, ProgressStatus.SetStatus );
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+                ProgressStatus.Reset();
+            }
+
+            int hints = findings.Count( f => f.Severity == NetCheck.Severity.Hint );
+            string summary = $"Checked {check.Count} classes, {findings.Count - hints} {(findings.Count - hints == 1 ? "problem" : "problems")} and {hints} less certain {(hints == 1 ? "one" : "ones")}.";
+            if( findings.Count > 0 )
+            {
+                summary += " Pick one to see what's wrong and how to fix it.";
+            }
+
+            if( check.Skipped.Count > 0 )
+            {
+                summary += $"\r\n\r\nCouldn't read {string.Join( ", ", check.Skipped )}.";
+            }
+
+            if( check.Missing.Count > 0 )
+            {
+                summary += $"\r\n\r\nCouldn't find {string.Join( ", ", check.Missing )}, some results may be wrong without those packages.";
+            }
+
+            if( _NetworkTab != null )
+            {
+                TabControl_General.TabPages.Remove( _NetworkTab );
+                _NetworkTab.Dispose();
+            }
+
+            var panel = new NetworkCheckPanel( findings, summary, check.Skipped ) { Dock = DockStyle.Fill };
+            panel.Picked += ShowNetworkLine;
+            _NetworkTab = new TabPage { Text = "Networking", Name = "TabPage_Networking" };
+            _NetworkTab.Controls.Add( panel );
+            TabControl_General.TabPages.Add( _NetworkTab );
+            TabControl_General.SelectTab( _NetworkTab );
+            if( uClass != null )
+            {
+                panel.SelectClass( uClass.Name );
+            }
+        }
+
+        private void ShowNetworkLine( TreeNode node, NetCheck.ScriptClass script, int position, int length )
+        {
+            int line = script.LineOf( position );
+            SetContentTitle( $"{script.Path}: line {line}", false );
+            SetContentText( node, script.Source, false, false );
+            TextEditorPanel.TextEditor.ScrollTo( line, 1 );
+            TextEditorPanel.TextEditor.Select( position, length );
         }
 
         private void FindInDocumentToolStripMenuItem_Click( object sender, EventArgs e )

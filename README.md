@@ -31,6 +31,7 @@ What's different:
 - Exporting the original scripts adds the defaultproperties, the compiler strips those out.
 - You can drop packages on the window, and the hex viewer asks before it throws away your changes.
 - Dark mode, in the Tools menu. It follows your Windows setting until you pick one.
+- Tools > Check Networking finds code that works offline but not online, like a variable that you forgot to put in the replication block. More about that in [NetCheck](NetCheck/README.md).
 
 Leave the package in the game's folder, or the program can't find the other packages. I use it for UT2004, Killing Floor and Red Orchestra the most. Goat Simulator and Dishonored open fine too, but I can't compile those again to check them. The library changes are in [our fork of UELib](https://github.com/yoyobatty/Unreal-Library/tree/linked-packages).
 

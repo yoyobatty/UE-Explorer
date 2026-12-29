@@ -224,6 +224,10 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
+    <!-- The network checker is also a command line program of its own. -->
+    <Compile Include="..\NetCheck\*.cs" Exclude="..\NetCheck\Program.cs" Link="NetCheck\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Eliot.Utilities\Eliot.Utilities.csproj" />
     <ProjectReference Include="..\UELib\src\Eliot.UELib.csproj" />
   </ItemGroup>
