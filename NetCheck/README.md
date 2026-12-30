@@ -2,10 +2,12 @@
 
 Reads UnrealScript and tells you what works offline but won't work online. You forgot to put a variable in the replication block, a function lost its `simulated`, only the server spawns the explosion, things like that.
 
+It also knows a few mistakes that have nothing to do with online play (`--code`), and it finds the source line of the warnings in a game's log (`--log`).
+
 You can use it in three places:
 
 - In UE Explorer, open a package and pick Tools > Check Networking (Ctrl+Shift+N). Right click on a class has it too.
-- In VS Code, with the extension from `Tools/NetCheck` of our UT2004 repo. It checks while you type.
+- In VS Code, with the extension from `Tools/NetCheck` of our UT2004 repo. It checks while you type, and has the other two in it as well.
 - On the command line, that's this folder. `dotnet build -c Release` makes `bin\Release\net48\netcheck.exe`.
 
 ```
@@ -20,6 +22,7 @@ netcheck MyMod\Classes\MyGun.uc --explain MyGun.Charge
 The other options:
 
 - `--with FOLDER`: another package that uses yours, like the one with your HUD. It gets read, but not reported on.
+- `--code`: the other mistakes too. `--only-code` finds just those.
 - `--rule NAME`: only this one, see the list below.
 - `--no-hints`: only the ones it's surer about.
 - `--json`: for editors. `--stdin FILE.uc` reads that file's text from stdin.
@@ -62,6 +65,30 @@ Put `// netcheck: ok` at the end of a line, or in a comment of its own above it,
 | `counts-apart` | Both sides keep count of something, and then only the server changes it |
 | `pawn-timer` | A `Timer()` of other players' pawns, it doesn't run on clients |
 | `not-in-packages` | Clients don't download this package |
+
+With `--code` it finds these too:
+
+| Name | What's wrong |
+|---|---|
+| `cut-chain` | A mutator or game rule that doesn't call `Super`, so all the ones after it stop working |
+| `missing-super` | Replaces a function like `Destroyed()` without calling the parent's |
+| `slow-every-frame` | Goes through all actors, or loads something by name, every frame |
+| `dead-exec` | An exec function in a class that the console never asks |
+| `endless-loop` | A loop in state code that never sleeps, or one that can't end |
+| `default-value` | A value in the defaultproperties that UCC reads wrong without saying so |
+
+## Reading a log
+
+```
+netcheck --log C:\UT2004\System\UT2004.log
+netcheck --source C:\UT2004\System\XGame.u xPawn
+```
+
+The log says `(Function XGame.xPawn.Tick:01A4) Accessed None 'Weapon'`. This finds the piece of code at 01A4 and looks it up in the source, so you get the file and line, and what was None. It finds the packages next to the log, `--packages FOLDER` adds a folder. The source comes from the .uc files if you have them (`--base` says where they are) and else from the package, UCC puts a copy in there. `--source` shows that copy.
+
+It has to be the same package that wrote the log. If it was built again since, it tells you and gives no line. The source can be newer, it looks for the line in there.
+
+On 3,668 places in the packages of UT2004 and Killing Floor it gives the same lines as `Tools/ScriptWhere` in our UT2004 repo, which was tested on a real server.
 
 ## How far you can trust it
 

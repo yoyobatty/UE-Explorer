@@ -24,6 +24,8 @@ namespace NetCheck
     public class ScriptVar
     {
         public string Name, Type;
+        /// <summary>For a var enum EColor { ... } X, those have byte as their type.</summary>
+        public string EnumName;
         public int Pos;
         public bool IsDynamicArray;
         public HashSet<string> Flags = new HashSet<string>();
@@ -45,7 +47,7 @@ namespace NetCheck
         public Dictionary<string, string> Locals = new Dictionary<string, string>();
         /// <summary>The tokens of the body, without the braces. From == To if there's no body.</summary>
         public int From, To;
-        public bool IsStateCode;
+        public bool IsStateCode, HasBody;
         public ScriptClass Owner;
 
         public bool IsSimulated => Flags.Contains( "simulated" );
@@ -114,6 +116,7 @@ namespace NetCheck
                     NamesUsed.Add( t.Text );
                 }
             }
+            _DefaultsPos = end;
             ReadDefaults( end );
             ReadClass();
         }
@@ -249,6 +252,88 @@ namespace NetCheck
             }
         }
 
+        private readonly int _DefaultsPos;
+        private string _Code;
+
+        /// <summary>The source up to the defaultproperties with comments, #exec lines and what's in quotes blanked. Places stay the same.</summary>
+        public string Code
+        {
+            get
+            {
+                if( _Code != null ) return _Code;
+                var blank = new char[_DefaultsPos];
+                for( int i = 0; i < blank.Length; ++i ) blank[i] = Source[i] == '\n' || Source[i] == '\r' ? Source[i] : ' ';
+                foreach( var t in Tokens )
+                {
+                    if( t.Kind == TokenKind.Text || t.Kind == TokenKind.Name ) blank[t.Pos] = blank[Math.Min( t.Pos + t.Length, _DefaultsPos ) - 1] = Source[t.Pos];
+                    else Source.CopyTo( t.Pos, blank, t.Pos, t.Length );
+                }
+                return _Code = new string( blank );
+            }
+        }
+
+        public int BodyStart( ScriptFunction f ) => Tokens[f.From - 1].Pos + 1;
+        public int BodyEnd( ScriptFunction f ) => Math.Max( BodyStart( f ), Tokens[Math.Min( f.To, Tokens.Length - 1 )].Pos );
+        /// <summary>What's between the braces, after the locals, out of Code.</summary>
+        public string BodyOf( ScriptFunction f ) => Code.Substring( BodyStart( f ), BodyEnd( f ) - BodyStart( f ) );
+
+        private Declarations _Declared;
+
+        public Declarations Declared
+        {
+            get
+            {
+                if( _Declared != null ) return _Declared;
+                _Declared = new Declarations();
+                foreach( var pair in Vars ) _Declared.Types[pair.Key] = pair.Value.EnumName ?? pair.Value.Type;
+                for( int i = 0; i + 2 < Tokens.Length; ++i )
+                {
+                    if( Tokens[i].Is( "const" ) && Tokens[i + 2].Is( "=" ) ) _Declared.Consts.Add( Tokens[i + 1].Text );
+                    if( Tokens[i].Is( "enum" ) && Tokens[i + 2].Is( "{" ) )
+                    {
+                        _Declared.Enums[Tokens[i + 1].Text] = new HashSet<string>( Tokens.Skip( i + 3 ).TakeWhile( x => !x.Is( "}" ) ).Where( x => x.Kind == TokenKind.Word ).Select( x => x.Text ) );
+                    }
+                }
+                return _Declared;
+            }
+        }
+
+        /// <summary>The lines between the braces of the defaultproperties and where they start, without the comments.</summary>
+        public IEnumerable<(int Pos, string Text)> DefaultLines()
+        {
+            int i = Source.IndexOf( '{', Math.Min( _DefaultsPos, Source.Length ) );
+            if( i < 0 ) yield break;
+            bool isComment = false;
+            for( int depth = 1; ++i < Source.Length; )
+            {
+                int start = i;
+                bool isText = false;
+                var line = new System.Text.StringBuilder();
+                for( ; i < Source.Length && Source[i] != '\n' && Source[i] != '\r'; ++i )
+                {
+                    char next = i + 1 < Source.Length ? Source[i + 1] : ' ', c = Source[i];
+                    if( isComment )
+                    {
+                        if( c == '*' && next == '/' ) { isComment = false; ++i; line.Append( ' ' ); }
+                        line.Append( ' ' );
+                        continue;
+                    }
+                    if( c == '"' ) isText = !isText;
+                    else if( !isText && c == '/' && next == '/' )
+                    {
+                        while( i + 1 < Source.Length && Source[i + 1] != '\n' && Source[i + 1] != '\r' ) ++i;
+                        continue;
+                    }
+                    else if( !isText && c == '/' && next == '*' ) { isComment = true; ++i; line.Append( "  " ); continue; }
+                    else if( !isText && c == '{' ) ++depth;
+                    else if( !isText && c == '}' && --depth == 0 ) break;
+                    line.Append( c );
+                }
+                yield return (start, line.ToString());
+                if( depth == 0 ) yield break;
+            }
+        }
+
         private bool At( int i, string text ) => i < Tokens.Length && Tokens[i].Is( text );
 
         /// <summary>The index of the bracket that closes the one at i.</summary>
@@ -381,11 +466,12 @@ namespace NetCheck
                 if( At( i, "{" ) || At( i, "(" ) ) i = Close( i ) + 1;
             }
 
-            string type;
+            string type, enumName = null;
             bool isArray = false;
             if( At( i, "enum" ) )
             {
                 type = "byte";
+                if( i + 1 < end ) enumName = Tokens[i + 1].Text;
                 while( i < end && !Tokens[i].Is( "{" ) ) ++i;
                 i = Close( i ) + 1;
             }
@@ -402,7 +488,7 @@ namespace NetCheck
                 if( t.Is( "[" ) || t.Is( "<" ) || t.Is( "{" ) ) { i = Close( i ); continue; }
                 if( t.Kind == TokenKind.Word )
                 {
-                    vars[t.Text] = new ScriptVar { Name = Source.Substring( t.Pos, t.Length ), Type = type, Pos = t.Pos, IsDynamicArray = isArray, Flags = flags, Owner = this };
+                    vars[t.Text] = new ScriptVar { Name = Source.Substring( t.Pos, t.Length ), Type = type, EnumName = enumName, Pos = t.Pos, IsDynamicArray = isArray, Flags = flags, Owner = this };
                 }
             }
             return end + 1;
@@ -502,6 +588,7 @@ namespace NetCheck
             while( i < Tokens.Length && !Tokens[i].Is( "{" ) && !Tokens[i].Is( ";" ) ) ++i;
             Functions.Add( f );
             if( !At( i, "{" ) ) return i + 1;
+            f.HasBody = true;
             f.From = i + 1;
             f.To = Close( i );
             for( int k = f.From; k < f.To; ++k )

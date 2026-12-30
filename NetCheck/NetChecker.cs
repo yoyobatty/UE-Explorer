@@ -52,7 +52,13 @@ namespace NetCheck
             { "counts-apart", "clients miss this change" },
             { "pawn-timer", "doesn't run on other players' pawns" },
             { "no-local-player", "a dedicated server has no local player" },
-            { "not-in-packages", "clients don't download this package" }
+            { "not-in-packages", "clients don't download this package" },
+            { "cut-chain", "stops the mutators after it" },
+            { "missing-super", "skips what the parent class does" },
+            { "slow-every-frame", "slow, and it runs every frame" },
+            { "dead-exec", "the console never finds this" },
+            { "endless-loop", "can hang the game" },
+            { "default-value", "UCC reads this value wrong" }
         };
 
         /// <summary>Other places that matter, like where the server sets the variable.</summary>

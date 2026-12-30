@@ -11,12 +11,15 @@ namespace NetCheck
 {
     public static class Program
     {
-        private const string Usage = @"netcheck FILE.uc | FOLDER ... [--base FOLDER]... [--with FOLDER]... [--rule NAME]... [--json] [--no-hints]
+        private const string Usage = @"netcheck FILE.uc | FOLDER ... [--base FOLDER]... [--with FOLDER]... [--rule NAME]... [--code | --only-code] [--json] [--no-hints]
 netcheck FILE.uc --explain CLASS.NAME     who gets to every line that uses this variable or calls this function
+netcheck --log GAME.log [--packages FOLDER]... [--base FOLDER]... [--json]     the source lines of the warnings in a log
+netcheck --source PACKAGE.u CLASS         the source of a class that's in the package
 netcheck --stdin FILE.uc [--base FOLDER]... [--with FOLDER]... [--json]     the text of FILE comes from stdin, for editors
 
 FOLDER has Package\Classes\*.uc in it, or is a package itself. --base folders are read for parent classes only.
 --with folders are read completely, because the code in there may use the checked classes. They aren't reported on.
+--code also finds mistakes that have nothing to do with replication, --only-code finds just those.
 A file is checked together with the rest of its package.";
 
         private static int Main( string[] args )
@@ -25,8 +28,9 @@ A file is checked together with the rest of its package.";
             var bases = new List<string>();
             var with = new List<string>();
             var rules = new HashSet<string>();
-            bool json = false, hints = true;
-            string stdin = null;
+            bool json = false, hints = true, net = true, code = false;
+            string stdin = null, log = null;
+            var packages = new List<string>();
             var explain = new List<string>();
             // For tests: --replace FILE OTHER reads OTHER in place of FILE
             var replace = new List<(string Path, string Other)>();
@@ -38,17 +42,23 @@ A file is checked together with the rest of its package.";
                 else if( args[i] == "--stdin" && i + 1 < args.Length ) paths.Add( stdin = args[++i] );
                 else if( args[i] == "--replace" && i + 2 < args.Length ) replace.Add( (args[++i], args[++i]) );
                 else if( args[i] == "--explain" && i + 1 < args.Length ) explain.Add( args[++i] );
+                else if( args[i] == "--log" && i + 1 < args.Length ) log = args[++i];
+                else if( args[i] == "--packages" && i + 1 < args.Length ) packages.Add( args[++i] );
+                else if( args[i] == "--source" && i + 2 < args.Length ) return ShowSource( args[++i], args[++i] );
                 else if( args[i] == "--json" ) json = true;
+                else if( args[i] == "--code" ) code = true;
+                else if( args[i] == "--only-code" ) { code = true; net = false; }
                 else if( args[i] == "--no-hints" ) hints = false;
                 else if( args[i].StartsWith( "-" ) ) { Console.Error.WriteLine( Usage ); return 2; }
                 else paths.Add( args[i] );
             }
-            if( paths.Count == 0 ) { Console.Error.WriteLine( Usage ); return 2; }
+            if( paths.Count == 0 && log == null ) { Console.Error.WriteLine( Usage ); return 2; }
 
             Console.OutputEncoding = new UTF8Encoding( false );
             try
             {
-                return Run( paths, bases, with, rules, replace, explain, stdin, json, hints );
+                if( log != null ) return RunLog( log, packages, bases, json );
+                return Run( paths, bases, with, rules, replace, explain, stdin, json, hints, net, code );
             }
             catch( Exception e )
             {
@@ -58,7 +68,7 @@ A file is checked together with the rest of its package.";
             }
         }
 
-        private static int Run( List<string> paths, List<string> bases, List<string> with, HashSet<string> rules, List<(string Path, string Other)> replace, List<string> explain, string stdin, bool json, bool hints )
+        private static int Run( List<string> paths, List<string> bases, List<string> with, HashSet<string> rules, List<(string Path, string Other)> replace, List<string> explain, string stdin, bool json, bool hints, bool net, bool code )
         {
             var watch = Stopwatch.StartNew();
             var library = new ScriptLibrary();
@@ -74,7 +84,8 @@ A file is checked together with the rest of its package.";
             foreach( string rule in rules.Where( x => !Finding.Rules.Contains( x ) ) ) Console.Error.WriteLine( $"No rule {rule}. There are: {string.Join( ", ", Finding.Rules )}" );
             library.Open( paths, bases.Where( Directory.Exists ), with.Where( Directory.Exists ), out var all, out var report );
             var checker = new NetChecker( library.Find );
-            var checkedOnes = checker.Check( all, new HashSet<ScriptClass>( report ) );
+            var checkedOnes = net || explain.Count > 0 ? checker.Check( all, new HashSet<ScriptClass>( report ) ) : new List<Finding>();
+            if( code ) checkedOnes = checkedOnes.Concat( checker.CheckCode( report ) ).OrderBy( f => f.Class.Path ).ThenBy( f => f.Pos ).ToList();
             if( explain.Count > 0 )
             {
                 foreach( string what in explain )
@@ -101,6 +112,48 @@ A file is checked together with the rest of its package.";
                     + string.Join( ", ", findings.GroupBy( f => f.Rule + (f.Severity == Severity.Hint ? " (hint)" : "") ).OrderByDescending( g => g.Count() ).Select( g => g.Key + " " + g.Count() ) ) );
             }
             return findings.Any( f => f.Severity != Severity.Hint ) ? 1 : 0;
+        }
+
+        private static int ShowSource( string package, string className )
+        {
+            string text = null;
+            try { text = new PackageFile( package ).SourceOf( className ); }
+            catch( Exception e ) { Console.Error.WriteLine( e.Message ); return 2; }
+            if( text == null ) { Console.Error.WriteLine( $"{package} has no source of {className}." ); return 1; }
+            using( var output = new StreamWriter( Console.OpenStandardOutput(), new UTF8Encoding( false ) ) ) output.Write( text );
+            return 0;
+        }
+
+        private static int RunLog( string log, List<string> packages, List<string> bases, bool json )
+        {
+            var lines = LogReader.ReadLines( log );
+            var folders = packages.Concat( LogReader.FoldersOf( log, lines ) ).ToList();
+            var reader = new LogReader( folders, bases );
+            var warnings = LogReader.Collect( lines );
+            foreach( var w in warnings ) reader.Explain( w );
+            var others = LogReader.Others( lines );
+            if( json )
+            {
+                Console.WriteLine( "{\"warnings\":[" + string.Join( ",\n", warnings.Select( w =>
+                    $"{{\"count\":{w.Count},\"message\":{Quote( w.Example )},\"text\":{Quote( w.Text )},\"function\":{Quote( w.Function )},\"offset\":{w.Offset},\"problem\":{Quote( w.Problem )},"
+                    + $"\"file\":{Quote( w.File )},\"package\":{Quote( w.Package )},\"class\":{Quote( w.Class )},\"line\":{w.Line},\"others\":[{string.Join( ",", w.Others )}],\"code\":{Quote( w.SourceLine )},"
+                    + $"\"statement\":{Quote( w.Statement )},\"objects\":[{string.Join( ",", w.Objects.OrderByDescending( o => o.Value ).Take( 3 ).Select( o => Quote( o.Key ) ) )}]}}" ) )
+                    + "],\"others\":[" + string.Join( ",\n", others.Select( o => $"{{\"count\":{o.Count},\"text\":{Quote( o.Text )}}}" ) ) + "]}" );
+                return 0;
+            }
+            foreach( var w in warnings )
+            {
+                Console.WriteLine( $"{w.Count} x {w.Text}" );
+                if( w.Problem != "" ) Console.WriteLine( $"    {w.Function}: {w.Problem}" );
+                else
+                {
+                    Console.WriteLine( $"    {(w.File != "" ? w.File : $"{Path.GetFileName( w.Package )}, {w.Class}.uc")}({w.Line}): {w.SourceLine}" );
+                    if( w.Others.Count > 0 ) Console.WriteLine( $"    It could also be line {string.Join( ", ", w.Others )}." );
+                }
+            }
+            foreach( var (text, count) in others ) Console.WriteLine( $"{count} x {text}" );
+            Console.WriteLine( $"{warnings.Sum( w => w.Count )} warnings at {warnings.Count} places." );
+            return 0;
         }
 
         private static string Quote( string s )

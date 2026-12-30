@@ -163,7 +163,7 @@ namespace NetCheck
                     && _Writes.TryGetValue( a.Var, out var sets ) && sets.Any( w => !w.IsForeign && IsServer( SideAt( w ) ) && !_Late.Contains( w.In ) )
                     && !writes[a.In].Any( w => w.Var == a.Var && w.Token < a.Token && (SideAt( w ) & side & Sides.Client) != 0 ) && told.Add( (a.In, a.Var, "too-early") ) )
                 {
-                    Report( findings, "too-early", Severity.Warning, c, t.Pos, t.Length,
+                    Report( findings, "too-early", Severity.Hint, c, t.Pos, t.Length,
                         $"Clients run {a.In.Name} before the first values from the server are in, so {a.Var.Name} still has its default here.",
                         "Move this to PostNetBeginPlay, that one runs after the first values arrive." );
                 }
