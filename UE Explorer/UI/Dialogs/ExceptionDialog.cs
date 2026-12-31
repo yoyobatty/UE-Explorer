@@ -38,7 +38,7 @@ namespace UEExplorer.UI.Dialogs
 
         private void SendReport()
         {
-            // Reports about this fork shouldn't end up at the original author.
+            // Don't send crash reports for this fork to the original author
             Clipboard.SetText( ExceptionError.Text + "\r\n\r\n" + ExceptionMessage.Text + "\r\n\r\n" + ExceptionStack.Text );
             MessageBox.Show( "The details are on your clipboard. Paste them in a new issue on the page that opens now.",
                 Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information

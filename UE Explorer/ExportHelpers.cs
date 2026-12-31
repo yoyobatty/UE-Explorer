@@ -31,8 +31,8 @@ namespace UEExplorer
                 }			
             }
             var classPath = Path.Combine( exportPath, ClassesDir );
-            // Another game can have a package with the same name, don't mix up their classes.
-            // Goes to the recycle bin because someone may have worked on the old ones.
+            // Packages from different games can have the same name, so remove the old classes first
+            // Use the recycle bin because the user might have edited them
             if( Directory.Exists( classPath ) && Directory.EnumerateFileSystemEntries( classPath ).Any() )
             {
                 FileSystem.DeleteDirectory( classPath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin );
@@ -42,7 +42,7 @@ namespace UEExplorer
         }
 
         /// <summary>
-        /// The compilers want ANSI. They read UTF-16 too, so use that if ANSI doesn't have all of the characters.
+        /// UCC expects ANSI, but it can also read UTF-16. We only use UTF-16 if we can't encode the text as ANSI.
         /// </summary>
         public static void WriteCode( string path, string text )
         {
@@ -66,8 +66,8 @@ namespace UEExplorer
         }
 
         /// <summary>
-        /// Loads the natives table, and lets the decompiler look into the other packages of the game.
-        /// Call this before the package is initialized.
+        /// Loads the natives table and sets up the import linker.
+        /// Must be called before initializing the package.
         /// </summary>
         public static void PrepareForDecompiling( this UnrealPackage package )
         {
@@ -84,7 +84,7 @@ namespace UEExplorer
         }
 
         /// <summary>
-        /// The original source code. The compiler leaves out the defaultproperties, so those get decompiled.
+        /// Returns the original source code. UCC strips the defaultproperties, so we append the decompiled ones.
         /// </summary>
         public static string GetSourceText( this UStruct uStruct )
         {
@@ -100,7 +100,7 @@ namespace UEExplorer
         }
 
         /// <summary>
-        /// Some packages come without their source, all that is left then is an empty text or a comment.
+        /// Checks if the package still has its source code. Stripped packages only contain an empty text or a comment.
         /// </summary>
         public static bool HasSourceText( this UClass uClass )
         {
@@ -110,7 +110,7 @@ namespace UEExplorer
         }
 
         /// <summary>
-        /// What to show for an object. That's the original source of a class if there is any, or else the decompiled code.
+        /// Returns the original source of a class if available, or the decompiled code otherwise.
         /// </summary>
         public static string GetDisplayText( this IUnrealDecompilable target, out bool isSource )
         {
@@ -127,7 +127,7 @@ namespace UEExplorer
             Program.LoadConfig();
             string exportPath = package.InitializeExportDirectory();
 
-            // UE2 packages can have empty exports, those show up as a class named None.
+            // UE2 packages can have empty exports, which show up as classes named None
             foreach( UClass uClass in package.Objects.Where( o => o is UClass && o.ExportTable != null && o.Name != "None" ) )
             {
                 try

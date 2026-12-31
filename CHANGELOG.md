@@ -2,27 +2,27 @@
 
 ## 1.6.2.1 (yoyobatty fork)
 
-* Shows the original source of a class when the package still has it, comments and all, with the defaultproperties under it. Right click > View Decompiled Code shows the decompiled one, or turn it off with Tools > Show Original Source.
-* Arrays, inline objects and native names no longer go missing, it looks them up in the other packages of the game.
-* Opens compressed UE3 packages. The hex viewer saves your changes in an unpacked copy, the game can load that one too.
+* UE Explorer now displays the original source of a class if it is still in the package, followed by the decompiled defaultproperties. You can view the decompiled version using Right click > View Decompiled Code, or disable this using Tools > Show Original Source.
+* The decompiler now loads the other packages of the game. This fixes missing arrays, inline objects and native function names.
+* Added support for compressed UE3 packages. The hex viewer saves modified packages as decompressed copies. The game can load those too.
 * Added a dark mode (Tools > Dark Mode).
-* Added Tools > Check Networking (Ctrl+Shift+N). It lists code that works offline but not online, like a variable that never gets sent to clients, and tells you how to fix it.
-* Added Tools > Show Decompiler Notes, for the `// End:0x44` comments. They are off by default.
-* Exporting the original scripts adds the defaultproperties.
-* The command line export works with Killing Floor and Red Orchestra packages, loads the natives table before the package, and `-silent` closes the program after the export is done.
-* Fixed the Save button writing characters like `©` in a way that UCC can't read.
-* Fixed a crash when you export the same package twice.
-* Fixed a crash when you close a big package while it's still loading.
-* You can drop packages on the window to open them.
-* The hex viewer asks if you want to save when you close it with changes.
-* Back and forward show the right title, and going back no longer drops pages from the history.
-* The lists of a big package no longer get filled twice when you switch tabs while they load.
-* Exporting a package again sends the old files to the recycle bin instead of deleting them.
-* A file that can't be opened gives a message instead of an empty tab and a crash report.
-* Fixed crashes with a quoted path and empty array types in the options.
-* The window keeps its size.
-* `-silent` gives exit code 1 when something went wrong.
-* Checking for updates opens the releases of this fork, and crash reports go to its issues page.
+* Added a network checker (Tools > Check Networking, Ctrl+Shift+N). It finds code that works offline but not online, e.g. variables that are missing from the replication block, and suggests fixes.
+* Added Tools > Show Decompiler Notes to toggle the `// End:0x44` comments. These are now off by default.
+* Exporting the original scripts now includes the defaultproperties.
+* The command line export now supports Killing Floor and Red Orchestra packages, loads the natives table before the package, and exits when it is done if you use `-silent`.
+* `-silent` now returns exit code 1 if something went wrong.
+* Fixed an issue where the Save button wrote characters such as `©` in an encoding UCC cannot read.
+* Fixed a crash when exporting the same package twice.
+* Fixed a crash when closing a big package that was still loading.
+* Fixed an issue where switching tabs while loading a big package filled the lists twice.
+* Fixed an issue where back and forward showed the wrong title, and where going back removed pages from the history.
+* Fixed crashes with quoted paths and empty array types in the options.
+* Files that fail to load now show an error message instead of an empty tab and a crash report.
+* You can now open packages by dropping them on the window.
+* The hex viewer now asks if you want to save your changes when you close it.
+* Exporting a package again now moves the old files to the recycle bin instead of deleting them.
+* UE Explorer now remembers its window size.
+* The update check and the crash reports now go to this fork.
 
 * Updated to our fork of UELib
 

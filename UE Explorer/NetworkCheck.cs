@@ -13,10 +13,10 @@ namespace UEExplorer
     internal sealed class NetworkCheck : IDisposable
     {
         private readonly UnrealPackage _Package;
-        // By name, and by package.name because two packages can have the same class
+        // Indexed by name and by package.name because two packages can have a class with the same name
         private readonly Dictionary<string, UClass> _Classes = new( StringComparer.OrdinalIgnoreCase );
         private readonly Dictionary<UClass, ScriptClass?> _Read = new();
-        // The packages that still have to be looked through when a class isn't found
+        // Packages we haven't searched yet
         private readonly Queue<UnrealPackage> _Packages = new();
         private readonly HashSet<string> _SeenPackages = new( StringComparer.OrdinalIgnoreCase );
         private readonly List<UnrealPackage> _OpenedPackages = new();
@@ -28,10 +28,10 @@ namespace UEExplorer
             _SeenPackages.Add( package.PackageName );
         }
 
-        /// <summary>The classes whose code couldn't be read.</summary>
+        /// <summary>Classes we failed to decompile.</summary>
         public List<string> Skipped { get; } = new();
 
-        /// <summary>The packages with classes that these ones use, but that weren't found.</summary>
+        /// <summary>Missing packages these classes depend on.</summary>
         public SortedSet<string> Missing { get; } = new( StringComparer.OrdinalIgnoreCase );
 
         public int Count { get; private set; }
@@ -108,14 +108,14 @@ namespace UEExplorer
             }
         }
 
-        // The import linker has it already, but it closes the file and then there's no code to read.
+        // We can't use the package from the import linker because it closes the file after loading
         private UnrealPackage? Open( string path )
         {
             _Progress?.Invoke( $"Checking the networking, opening {System.IO.Path.GetFileName( path )}" );
             bool suppressSignature = UnrealConfig.SuppressSignature;
             try
             {
-                // Killing Floor and Red Orchestra packages have another signature.
+                // Killing Floor and Red Orchestra packages have a different signature
                 UnrealConfig.SuppressSignature = true;
                 var package = UnrealLoader.LoadPackage( path );
                 _OpenedPackages.Add( package );
@@ -139,7 +139,7 @@ namespace UEExplorer
         {
             foreach( var package in _OpenedPackages )
             {
-                // Disposing it would take the linker of our package down with it.
+                // Detach the import linker first, otherwise Dispose would also dispose the linker of our own package
                 package.ImportLinker?.Forget( package );
                 package.ImportLinker = null;
                 package.Dispose();
@@ -155,10 +155,10 @@ namespace UEExplorer
 
             try
             {
-                // The same text that the editor shows, or the lines won't match.
+                // Must be identical to the text in the editor, otherwise the line numbers don't match
                 string text = uClass.GetDisplayText( out _ ).Trim( '\r', '\n' );
                 script = new ScriptClass( text, uClass.Name, uClass.Package.PackageName );
-                // class Pawn extends Pawn, the text doesn't say that the other one is from Engine
+                // class Pawn extends Pawn: the source doesn't say that the parent class is in Engine
                 if( uClass.Super is { } parent )
                 {
                     script.ParentPackage = (parent.ExportTable == null ? parent.Outer?.Name : parent.Package.PackageName)?.ToLowerInvariant();

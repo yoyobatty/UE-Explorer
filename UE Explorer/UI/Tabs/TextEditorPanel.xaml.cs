@@ -19,7 +19,7 @@ namespace UEExplorer.UI.Tabs
 	/// </summary>
 	public partial class TextEditorPanel : UserControl
 	{
-        /// The colors of UnrealScript.xshd that are too dark on a dark background.
+        /// UnrealScript.xshd colors that are too dark for the dark theme.
         private static readonly Dictionary<Color, Color> s_darkColors = new()
         {
             { Colors.DarkGreen, Color.FromRgb(106, 153, 85) },

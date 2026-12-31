@@ -32,7 +32,7 @@ namespace UEExplorer.UI
         }
 
         /// <summary>
-        /// A window can't be reached when it was last closed on a screen that's gone.
+        /// Makes sure the window is still on a connected screen.
         /// </summary>
         internal static Point GetVisibleLocation(Point location, Size size)
         {
@@ -271,7 +271,7 @@ namespace UEExplorer.UI
             }
             catch (Exception exception)
             {
-                // There's nothing to see in the tab of a package that didn't open.
+                // Close the tab if the package failed to load
                 if (packageExplorer.Parent is TabStripItem tab)
                 {
                     Tabs.CloseTab(tab);
@@ -293,7 +293,7 @@ namespace UEExplorer.UI
 
         private void CheckForUpdatesMenuItem_Click(object sender, EventArgs e)
         {
-            // The updater of the original would replace this version with the original one.
+            // Don't use the original updater because it would replace this fork with the original version
             Process.Start(Program.Fork_URL + "releases");
         }
 
@@ -457,7 +457,7 @@ namespace UEExplorer.UI
             string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
             foreach (string filePath in files)
             {
-                // Not a folder. Any kind of file goes, like in the open dialog.
+                // Accept any file type, just like the open dialog. Skip folders
                 if (File.Exists(filePath))
                 {
                     BeginInvoke((MethodInvoker)(() => LoadFromFile(filePath)));

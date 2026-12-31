@@ -26,7 +26,7 @@ namespace UEExplorer
         #region DECOMPILER
         public bool bSuppressComments;
         public bool bShowDecompilerNotes;
-        /// Shows a class the way it was written, if the package still has its source.
+        /// Show the original source of a class if the package still has it.
         public bool bShowOriginalSource = true;
         public string PreBeginBracket = "%NEWLINE%%TABS%";
         public string PreEndBracket = "%NEWLINE%%TABS%";
@@ -35,7 +35,7 @@ namespace UEExplorer
         #endregion
 
         #region UI
-        /// Follows the setting of Windows if it's not set.
+        /// Uses the Windows setting if this is not set.
         public bool? DarkMode;
         #endregion
 

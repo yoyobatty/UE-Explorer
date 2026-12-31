@@ -72,7 +72,7 @@ namespace UEExplorer.UI.Tabs
 
         private void Button_Save_Click(object sender, EventArgs e)
         {
-            // Nothing is selected if that table was removed.
+            // SelectedItem is null if the table was removed
             Program.Options.NTLPath = ComboBox_NativeTable.SelectedItem?.ToString() ?? Program.Options.NTLPath;
             Program.Options.InitFlags = UnrealPackage.InitFlags.All;
 
@@ -140,7 +140,7 @@ namespace UEExplorer.UI.Tabs
             }
         }
 
-        /// "Copy as path" puts quotes around it.
+        /// "Copy as path" adds quotes to the path.
         private string GetModelAppPath() => PathText.Text.Trim(' ', '"');
 
         private void PathText_TextChanged(object sender, EventArgs e)

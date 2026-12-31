@@ -15,7 +15,7 @@ using UEExplorer.UI.Tabs;
 namespace UEExplorer.UI.Themes
 {
     /// <summary>
-    /// Recolors the controls for the dark mode, and puts the old colors back when it's turned off.
+    /// Applies the dark theme to all controls. Restores the original colors when switching back.
     /// </summary>
     internal static class Theme
     {
@@ -27,7 +27,7 @@ namespace UEExplorer.UI.Themes
         public static readonly Color DarkText = Color.FromArgb(220, 220, 220);
         public static readonly Color DarkMutedText = Color.FromArgb(150, 150, 150);
 
-        /// What to call to get the original look of a control back.
+        /// Callbacks to restore the original look of each control.
         private static readonly ConditionalWeakTable<Control, List<Action>> s_undo = new();
 
         private static readonly List<WeakReference<Control>> s_roots = new();
@@ -43,7 +43,7 @@ namespace UEExplorer.UI.Themes
         public static Color Pick(Color light, Color dark) => IsDark ? dark : light;
 
         /// <summary>
-        /// Whether Windows is set to dark apps. Used until the user picks something in the Tools menu.
+        /// Checks if Windows uses the dark app mode. Used until the user picks a theme in the Tools menu.
         /// </summary>
         public static bool IsWindowsDark()
         {
@@ -53,7 +53,7 @@ namespace UEExplorer.UI.Themes
         }
 
         /// <summary>
-        /// Call this before the first window opens.
+        /// Must be called before creating the first window.
         /// </summary>
         public static void Initialize(bool isDark)
         {
@@ -83,7 +83,7 @@ namespace UEExplorer.UI.Themes
         }
 
         /// <summary>
-        /// Colors a window, and everything that gets added to it later on.
+        /// Applies the theme to a window and to all controls that get added to it later.
         /// </summary>
         public static void Apply(Form form)
         {
@@ -128,14 +128,14 @@ namespace UEExplorer.UI.Themes
             {
                 if (control is UpDownBase && child is TextBox)
                 {
-                    // Gets its colors from the NumericUpDown.
+                    // Inherits its colors from the NumericUpDown
                     continue;
                 }
 
                 Update(child);
             }
 
-            // The text boxes and such in a tool bar
+            // Text boxes and combo boxes inside toolbars
             if (control is ToolStrip toolStrip)
             {
                 foreach (var host in toolStrip.Items.OfType<ToolStripControlHost>())
@@ -162,7 +162,7 @@ namespace UEExplorer.UI.Themes
 
             var back = control.BackColor;
             var fore = control.ForeColor;
-            // Most controls take over the colors of what they are in, and that may already be dark.
+            // Most controls inherit the colors of their parent, which might already be dark
             bool hasOwnBack = IsPropertySet(control, nameof(Control.BackColor));
             bool hasOwnFore = IsPropertySet(control, nameof(Control.ForeColor));
             undo.Add(() =>
@@ -171,7 +171,7 @@ namespace UEExplorer.UI.Themes
                 control.ForeColor = hasOwnFore ? fore : Color.Empty;
             });
 
-            // Labels and panels that show what's behind them
+            // Transparent labels and panels
             if (back != Color.Transparent)
             {
                 control.BackColor = DarkBack;
@@ -190,7 +190,7 @@ namespace UEExplorer.UI.Themes
                     break;
 
                 case TabPage tabPage:
-                    // Setting the color has turned this off.
+                    // Setting BackColor resets this
                     undo.Add(() => tabPage.UseVisualStyleBackColor = back == Color.Transparent);
                     tabPage.BackColor = DarkBack;
                     break;
@@ -224,7 +224,7 @@ namespace UEExplorer.UI.Themes
 
                 case TextBox { Multiline: false }:
                     control.BackColor = DarkField;
-                    // Only this one has a dark border.
+                    // This is the only border style that supports dark colors
                     WhenCreated(control, undo, _ => SetWindowTheme(control.Handle, IsDark ? "DarkMode_CFD" : "Explorer", null));
                     break;
 
@@ -233,7 +233,7 @@ namespace UEExplorer.UI.Themes
                     WhenCreated(control, undo, SetExplorerTheme);
                     break;
 
-                // The two buttons of a NumericUpDown
+                // Up and down buttons of a NumericUpDown
                 case var _ when control.GetType().Name == "UpDownButtons":
                     control.Paint += PaintUpDownButtons;
                     undo.Add(() => control.Paint -= PaintUpDownButtons);
@@ -297,7 +297,7 @@ namespace UEExplorer.UI.Themes
             var cells = grid.DefaultCellStyle;
             if (cells.ForeColor == DarkText)
             {
-                // Taken over from the grid, which is dark by now.
+                // Inherited from the grid, which is already dark at this point
                 cells.ForeColor = SystemColors.ControlText;
             }
 
@@ -362,7 +362,7 @@ namespace UEExplorer.UI.Themes
                 ToolStripManager.RenderMode = ToolStripManagerRenderMode.Professional;
             }
 
-            // Lets the scroll bars go dark, there's no official way to ask for it.
+            // Undocumented uxtheme call to enable dark scroll bars
             if (Environment.OSVersion.Version.Build >= 18362)
             {
                 try

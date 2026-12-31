@@ -18,24 +18,41 @@
 
 ## About this fork
 
-This is [EliotVU's UE Explorer](https://github.com/UE-Explorer/UE-Explorer) with changes by yoyobatty, made for UT2004, Killing Floor and Red Orchestra. All the credit for the program itself goes to Eliot.
+This is a fork of [EliotVU's UE Explorer](https://github.com/UE-Explorer/UE-Explorer), maintained by yoyobatty. It adds features and fixes for UT2004, Killing Floor and Red Orchestra. All credit for UE Explorer goes to Eliot.
 
-What's different:
-- It opens the other packages of the game to look things up. Arrays and inline objects (menus, emitters) show up in the defaultproperties now, instead of `/* Array type was not detected. */`.
-- If a class still has its original source in the package you get that one, comments and all, with the defaultproperties under it. Right click > View Decompiled Code shows the decompiled version.
-- Native functions have their real names instead of `__NFUN_999__`.
-- You get `for`, `while`, `do`, `break`, `continue` and `else if` where it used to print gotos and labels, and enum names instead of numbers. I compiled 27 packages of UT2004, Killing Floor and Red Orchestra again from the decompiled code, and 22,344 of the 22,348 functions and states came back with the same bytecode. I did the same with 13 packages of UT99, Unreal Gold (227), Unreal II and UT3: 9,676 of 9,802 are the same, and 93 more only differ because the 227 compiler works out sums early.
-- Opens compressed UE3 packages (LZO and zlib), like the ones of UT3 and Goat Simulator. If you edit one in the hex viewer it saves an unpacked copy, and the game can load that too.
-- Opens Unreal Gold packages from the 227 patch.
-- The `// End:0x44` comments are off. You can turn them back on with Tools > Show Decompiler Notes.
-- Exporting the original scripts adds the defaultproperties, the compiler strips those out.
-- You can drop packages on the window, and the hex viewer asks before it throws away your changes.
-- Dark mode, in the Tools menu. It follows your Windows setting until you pick one.
-- Tools > Check Networking finds code that works offline but not online, like a variable that you forgot to put in the replication block. More about that in [NetCheck](NetCheck/README.md).
+Changes in this fork:
+- The decompiler now loads the other packages of the game. This fixes arrays and inline objects (e.g. menus and emitters) that used to show up as `/* Array type was not detected. */`.
+- If a package still contains the original source code, UE Explorer now displays that source, followed by the decompiled defaultproperties. Use Right click > View Decompiled Code to view the decompiled version.
+- Native functions now have their real names instead of `__NFUN_999__`.
+- The decompiler now generates `for`, `while`, `do`, `break`, `continue` and `else if` statements instead of gotos and labels, and uses enum names instead of numbers.
+- Added support for compressed UE3 packages (LZO and zlib), e.g. those of UT3 and Goat Simulator. The hex viewer saves modified packages as decompressed copies. The game can load those too.
+- Added support for Unreal Gold packages from the 227 patch.
+- The `// End:0x44` comments are now off by default. You can enable them using Tools > Show Decompiler Notes.
+- Exporting the original scripts now includes the defaultproperties.
+- You can now open packages by dropping them on the window.
+- The hex viewer now asks if you want to save your changes.
+- Added a dark mode (Tools menu). This uses your Windows setting by default.
+- Added a network checker (Tools > Check Networking). It finds code that works offline but not online, e.g. variables that are missing from the replication block. See [NetCheck](NetCheck/README.md).
 
-Leave the package in the game's folder, or the program can't find the other packages. I use it for UT2004, Killing Floor and Red Orchestra the most. Goat Simulator and Dishonored open fine too, but I can't compile those again to check them. The library changes are in [our fork of UELib](https://github.com/yoyobatty/Unreal-Library/tree/linked-packages).
+We tested the decompiler by recompiling its output and comparing the bytecode:
 
-To build it, clone with `--recursive` and run `dotnet build -c Release` in the `UE Explorer` folder.
+| Games | Packages | Identical functions and states |
+|---|---|---|
+| UT2004, Killing Floor and Red Orchestra | 27 | 22,344 of 22,348 |
+| UT99, Unreal Gold (227), Unreal II and UT3 | 13 | 9,676 of 9,802 |
+
+93 of the 126 differences in the second row are constant expressions the 227 compiler evaluates at compile time.
+
+Goat Simulator and Dishonored packages load fine too, but we cannot recompile those.
+
+> [!NOTE]
+> Do not move packages out of the game folder before opening them, otherwise UE Explorer cannot find the other packages it needs.
+
+The decompiler changes are in [our fork of UELib](https://github.com/yoyobatty/Unreal-Library/tree/linked-packages).
+
+### Build instructions
+
+Clone this repository with `--recursive` and run `dotnet build -c Release` in the `UE Explorer` folder.
 
 ## Features
 
@@ -84,7 +101,7 @@ If UE Explorer helps your research, modding, or learning, please consider suppor
 
 ## Opening decompressed packages
 
-This fork opens most compressed UE3 packages by itself. You only need this if it tells you that a package is compressed.
+This fork can load most compressed UE3 packages. You only need to follow these steps if you get a message saying that the package is compressed.
 
 In most cases you can open any `.upk`, `.u`, `.xxx` (compressed) etc. files anywhere, but, for **UE Explorer 1.6** and older, packages must be decompressed before hand.
 

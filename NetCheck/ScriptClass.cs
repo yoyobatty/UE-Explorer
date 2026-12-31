@@ -12,19 +12,19 @@ namespace NetCheck
     {
         public TokenKind Kind;
         public int Pos, Length;
-        /// <summary>Lower case. For 'names' it's what is between the quotes.</summary>
+        /// <summary>Lower case text. For names, this is the text between the quotes.</summary>
         public string Text;
 
         public bool Is( string text ) => Kind != TokenKind.Text && Kind != TokenKind.Name && Text == text;
     }
 
-    /// <summary>Which way a replication statement sends its functions and variables.</summary>
+    /// <summary>Direction of a replication statement.</summary>
     public enum Direction { None, Unknown, ToServer, ToClient }
 
     public class ScriptVar
     {
         public string Name, Type;
-        /// <summary>For a var enum EColor { ... } X, those have byte as their type.</summary>
+        /// <summary>Name of an inline enum (var enum EColor { ... } X). The type of these variables is byte.</summary>
         public string EnumName;
         public int Pos;
         public bool IsDynamicArray;
@@ -45,7 +45,7 @@ namespace NetCheck
         public HashSet<string> Flags = new HashSet<string>();
         public List<ScriptParam> Params = new List<ScriptParam>();
         public Dictionary<string, string> Locals = new Dictionary<string, string>();
-        /// <summary>The tokens of the body, without the braces. From == To if there's no body.</summary>
+        /// <summary>Token range of the body, excluding the braces. From == To if there is no body.</summary>
         public int From, To;
         public bool IsStateCode, HasBody;
         public ScriptClass Owner;
@@ -62,19 +62,19 @@ namespace NetCheck
         public string Name;
         public int Pos;
         public Direction Direction;
-        /// <summary>The words in the condition, lower case.</summary>
+        /// <summary>Lower case identifiers in the condition.</summary>
         public HashSet<string> Condition;
-        /// <summary>There's a ! or an || in the condition.</summary>
+        /// <summary>True if the condition contains ! or ||.</summary>
         public bool IsComplex;
     }
 
-    /// <summary>One .uc file, or the decompiled code of a class.</summary>
+    /// <summary>A single .uc file, or the decompiled source of a class.</summary>
     public class ScriptClass
     {
         public string Name = "", Parent, Path, Package, Source;
-        /// <summary>Only known if the class says so, like in extends Engine.Pawn.</summary>
+        /// <summary>Only set if the class declaration contains it, e.g. extends Engine.Pawn.</summary>
         public string ParentPackage;
-        /// <summary>It has C++ code, which can do things that you don't see in the script.</summary>
+        /// <summary>True if the class is native, i.e. C++ code might access it too.</summary>
         public bool IsNative => Tokens.TakeWhile( t => !t.Is( ";" ) ).Any( t => t.Is( "native" ) || t.Is( "intrinsic" ) );
         public int NamePos;
         public Token[] Tokens;
@@ -82,7 +82,7 @@ namespace NetCheck
         public List<ScriptFunction> Functions = new List<ScriptFunction>();
         public Dictionary<string, ReplicatedName> Replicated = new Dictionary<string, ReplicatedName>();
         public Dictionary<string, string> Defaults = new Dictionary<string, string>();
-        /// <summary>The variables of the structs in here, by struct.</summary>
+        /// <summary>Member variables for each struct declared in this class.</summary>
         public Dictionary<string, Dictionary<string, ScriptVar>> Structs = new Dictionary<string, Dictionary<string, ScriptVar>>();
         public HashSet<string> NamesUsed = new HashSet<string>();
 
@@ -121,7 +121,7 @@ namespace NetCheck
             ReadClass();
         }
 
-        /// <summary>Editors count a lone \r as a new line too.</summary>
+        /// <summary>Treat a single \r as a line break, just like most editors do.</summary>
         public int LineOf( int pos )
         {
             int line = 1;
@@ -137,7 +137,7 @@ namespace NetCheck
 
         private static bool IsWord( char c ) => char.IsLetterOrDigit( c ) || c == '_';
 
-        /// <summary>Stops at defaultproperties, those have their own grammar.</summary>
+        /// <summary>Tokenizes everything up to the defaultproperties, which have a different syntax.</summary>
         private static Token[] Tokenize( string s, out int end )
         {
             var tokens = new List<Token>( s.Length / 5 );
@@ -159,7 +159,7 @@ namespace NetCheck
 
                 if( c == '/' && i + 1 < s.Length && s[i + 1] == '*' )
                 {
-                    // Comments can be nested in UnrealScript
+                    // UnrealScript supports nested comments
                     int nest = 0;
                     do
                     {
@@ -170,7 +170,7 @@ namespace NetCheck
                     continue;
                 }
 
-                // #exec and friends take the whole line
+                // Skip #exec and other directives
                 if( c == '#' )
                 {
                     while( i < s.Length && s[i] != '\n' && s[i] != '\r' ) ++i;
@@ -236,7 +236,7 @@ namespace NetCheck
         private void ReadDefaults( int from )
         {
             int objects = 0;
-            // The game skips /* */ in there, those aren't nested
+            // Comments in defaultproperties do not nest
             foreach( string raw in Regex.Replace( Source.Substring( from ), @"/\*.*?\*/", " ", RegexOptions.Singleline ).Split( '\n', '\r' ) )
             {
                 string line = raw.Trim().ToLowerInvariant();
@@ -255,7 +255,7 @@ namespace NetCheck
         private readonly int _DefaultsPos;
         private string _Code;
 
-        /// <summary>The source up to the defaultproperties with comments, #exec lines and what's in quotes blanked. Places stay the same.</summary>
+        /// <summary>Source up to the defaultproperties, with comments, directives and string contents blanked. Offsets do not change.</summary>
         public string Code
         {
             get
@@ -274,7 +274,7 @@ namespace NetCheck
 
         public int BodyStart( ScriptFunction f ) => Tokens[f.From - 1].Pos + 1;
         public int BodyEnd( ScriptFunction f ) => Math.Max( BodyStart( f ), Tokens[Math.Min( f.To, Tokens.Length - 1 )].Pos );
-        /// <summary>What's between the braces, after the locals, out of Code.</summary>
+        /// <summary>Returns the body of a function without its local declarations.</summary>
         public string BodyOf( ScriptFunction f ) => Code.Substring( BodyStart( f ), BodyEnd( f ) - BodyStart( f ) );
 
         private Declarations _Declared;
@@ -298,7 +298,7 @@ namespace NetCheck
             }
         }
 
-        /// <summary>The lines between the braces of the defaultproperties and where they start, without the comments.</summary>
+        /// <summary>Returns the lines of the defaultproperties block and the line number of the first one. Strips comments.</summary>
         public IEnumerable<(int Pos, string Text)> DefaultLines()
         {
             int i = Source.IndexOf( '{', Math.Min( _DefaultsPos, Source.Length ) );
@@ -336,7 +336,7 @@ namespace NetCheck
 
         private bool At( int i, string text ) => i < Tokens.Length && Tokens[i].Is( text );
 
-        /// <summary>The index of the bracket that closes the one at i.</summary>
+        /// <summary>Returns the index of the bracket that closes the one at @i.</summary>
         public int Close( int i )
         {
             if( i >= Tokens.Length ) return Tokens.Length - 1;
@@ -420,7 +420,7 @@ namespace NetCheck
             return end + 1;
         }
 
-        /// <summary>Reads a type like class&lt;Actor&gt;, array&lt;int&gt; or Engine.Actor.</summary>
+        /// <summary>Parses a type such as class&lt;Actor&gt;, array&lt;int&gt; or Engine.Actor.</summary>
         private string ReadType( ref int i, out bool isDynamicArray )
         {
             isDynamicArray = false;
@@ -500,7 +500,7 @@ namespace NetCheck
             {
                 if( !Tokens[i].Is( "if" ) || !At( i + 1, "(" ) ) { ++i; continue; }
                 int close = Close( i + 1 );
-                // Same reading of Role and NetMode as in functions
+                // Evaluate Role and NetMode the same way as in functions
                 var condition = new SideReader( this, new Sides[Tokens.Length] ).Condition( i + 2, close, Sides.Both );
                 var direction = condition.True == Sides.Nowhere ? Direction.Unknown
                     : (condition.True & Sides.Server) == 0 ? Direction.ToServer
@@ -516,11 +516,11 @@ namespace NetCheck
         }
 
         public readonly Dictionary<string, string> StateParents = new Dictionary<string, string>();
-        /// <summary>The values in the Begin Object blocks.</summary>
+        /// <summary>Parses the values in Begin Object blocks.</summary>
         public readonly List<string> ObjectDefaults = new List<string>();
         public readonly HashSet<string> AutoStates = new HashSet<string>();
 
-        /// <summary>A function or a state, with everything in front of it.</summary>
+        /// <summary>Parses a function or state, including its modifiers.</summary>
         private int ReadMember( int i, string state, bool simulatedState )
         {
             int start = i;
@@ -558,7 +558,7 @@ namespace NetCheck
             if( !Tokens[i].Is( "function" ) && !Tokens[i].Is( "event" ) && !Tokens[i].Is( "delegate" ) ) return start + 1;
             if( !Tokens[i].Is( "function" ) ) flags.Add( Tokens[i].Text );
             ++i;
-            // UE3 lets the modifiers come after the keyword too
+            // UE3 also allows modifiers after the keyword
             while( i < Tokens.Length && Modifiers.Contains( Tokens[i].Text ) ) flags.Add( Tokens[i++].Text );
             int open = i;
             while( open < Tokens.Length && !Tokens[open].Is( "(" ) && !Tokens[open].Is( ";" ) && !Tokens[open].Is( "{" ) ) ++open;

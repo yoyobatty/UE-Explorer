@@ -49,7 +49,7 @@ namespace UEExplorer.UI.Dialogs
 			}
 			catch( Exception exception ) when( exception is WebException or System.Xml.XmlException )
 			{
-				// No internet, do without the list.
+				// Offline. Skip the list
 				return;
 			}
 			DonatorsGrid.AutoGenerateColumns = true;

@@ -7,18 +7,18 @@ namespace NetCheck
     public enum Sides
     {
         Nowhere = 0, Dedicated = 1,
-        /// <summary>Someone who plays on their own listen server.</summary>
+        /// <summary>Listen server host.</summary>
         Host = 2,
-        /// <summary>The client of the player that the actor belongs to.</summary>
+        /// <summary>Owning client.</summary>
         Owner = 4,
-        /// <summary>Everybody else's.</summary>
+        /// <summary>All other clients.</summary>
         Others = 8,
         Server = Dedicated | Host, Client = Owner | Others, Both = Server | Client
     }
 
     /// <summary>
-    /// Works out for each token of a function if the server, the clients or both get there,
-    /// from checks like Role == ROLE_Authority and Level.NetMode != NM_Client.
+    /// Determines whether the server, the clients, or both can reach each token of a function,
+    /// based on checks such as Role == ROLE_Authority and Level.NetMode != NM_Client.
     /// </summary>
     public class SideReader
     {
@@ -27,8 +27,8 @@ namespace NetCheck
         private readonly Sides[] _Sides, _Matters;
         private readonly Func<int, Sides> _CanBeSet;
 
-        /// <param name="matters">Gets who cares what the value at a token is. With X &amp;&amp; Role == ROLE_Authority a client reads X too, but gets False either way.</param>
-        /// <param name="canBeSet">Tells for the variable at a token who can have something else than 0, False or None in it.</param>
+        /// <param name="matters">Receives the sides for which the value of a token matters. In X &amp;&amp; Role == ROLE_Authority, clients read X but always get False.</param>
+        /// <param name="canBeSet">Returns the sides that can have a value other than 0, False or None in the variable at a token.</param>
         public SideReader( ScriptClass scriptClass, Sides[] sides, Sides[] matters = null, Func<int, Sides> canBeSet = null )
         {
             _Class = scriptClass;
@@ -38,13 +38,13 @@ namespace NetCheck
             _CanBeSet = canBeSet;
         }
 
-        /// <summary>For a call, from and to this token: who can get True out of it, and who False.</summary>
+        /// <summary>For a function call from/to this token: the sides that can get True, and the sides that can get False.</summary>
         public Func<int, int, (Sides True, Sides False)?> Answer;
 
-        /// <summary>What the function that was read gives back, when it's a bool.</summary>
+        /// <summary>Return value of the function, if it returns a bool.</summary>
         public Sides ReturnsTrue, ReturnsFalse;
 
-        /// <summary>Everybody spawns their own, so Role is ROLE_Authority on a client too.</summary>
+        /// <summary>True if every side spawns its own copy, i.e. Role is always ROLE_Authority.</summary>
         public bool IsAlone;
 
         private bool At( int i, string text ) => i >= 0 && i < _Tokens.Length && _Tokens[i].Is( text );
@@ -61,12 +61,12 @@ namespace NetCheck
             var sides = Sides.Both;
             while( from < to )
             {
-                // GotoState can jump to a label in state code from anywhere
+                // GotoState can jump to any label in state code
                 if( isStateCode && IsLabel( from ) ) sides = Sides.Both;
                 int next = Statement( from, to, ref sides );
                 from = Math.Max( next, from + 1 );
             }
-            // Without a return it gives False
+            // Functions without a return statement return False
             ReturnsFalse |= sides;
         }
 
@@ -151,7 +151,7 @@ namespace NetCheck
             int to = i;
             while( to < end && !_Tokens[to].Is( ";" ) ) to = _Tokens[to].Is( "(" ) || _Tokens[to].Is( "{" ) ? _Class.Close( to ) + 1 : to + 1;
             to = Math.Min( to, end );
-            // return A && B needs the same care as an if
+            // Handle return A && B like an if condition
             if( t.Is( "return" ) )
             {
                 _Sides[i] = sides;
@@ -192,7 +192,7 @@ namespace NetCheck
                     start = i + 1;
                 }
                 if( start == from ) continue;
-                // A function in there still gets called, that's more than a value
+                // Function calls inside the condition still get executed
                 for( int i = from; i < to; ++i )
                 {
                     if( i > from && _Tokens[i].Is( "(" ) && _Tokens[i - 1].Kind == TokenKind.Word ) i = _Class.Close( i );
@@ -209,18 +209,18 @@ namespace NetCheck
                 return (not.False, not.True);
             }
 
-            // Bots on a dedicated server count as locally controlled too, but nobody means those
+            // Bots on dedicated servers are locally controlled too, but we ignore those
             if( At( to - 1, ")" ) && At( to - 2, "(" ) && to - 3 >= from && At( to - 3, "islocallycontrolled" ) ) return (sides & LocalPlayer, sides);
             if( Has( from, to, "getlocalplayercontroller" ) || At( from, "viewport" ) && At( from + 1, "(" ) )
             {
                 int equals = from;
                 while( equals < to && !At( equals, "==" ) && !At( equals, "!=" ) ) ++equals;
                 bool isNone = At( from, "none" ) || At( to - 1, "none" );
-                // Level.GetLocalPlayerController() == Instigator.Controller. Everybody but a dedicated server has one that isn't None
+                // Level.GetLocalPlayerController() == Instigator.Controller. Only dedicated servers can have None here
                 var local = sides & (isNone && !At( from, "viewport" ) ? Sides.Host | Sides.Client : LocalPlayer);
                 if( equals < to ) return At( equals, "!=" ) == isNone ? (local, sides) : (sides, local);
             }
-            // Bot(Instigator.Controller) != None, clients have no bots
+            // Bot(Instigator.Controller) != None. AI controllers only exist on the server
             if( (At( from, "bot" ) || At( from, "xbot" ) || At( from, "aicontroller" )) && At( from + 1, "(" ) && At( to - 1, "none" ) && At( to - 3, ")" ) )
             {
                 if( At( to - 2, "!=" ) ) return (sides & Sides.Server, sides);
@@ -233,7 +233,7 @@ namespace NetCheck
                 if( At( to - 2, "==" ) ) return (sides, sides & Sides.Server);
             }
             if( IsGame( from ) && At( from + 3, "." ) && At( from + 4, "isa" ) && At( from + 5, "(" ) && _Class.Close( from + 5 ) == to - 1 ) return (sides & Sides.Server, sides);
-            // It's False on a dedicated server, unless the second parameter asks for it there too
+            // False on dedicated servers, unless the second parameter is True
             if( At( from, "effectisrelevant" ) && At( to - 1, ")" ) && At( to - 2, "false" ) && At( to - 3, "," ) ) return (sides & ~Sides.Dedicated, sides);
 
             if( _CanBeSet != null && _Tokens[from].Kind == TokenKind.Word )
@@ -257,7 +257,7 @@ namespace NetCheck
                 string left = _Tokens[i - 1].Text, right = _Tokens[to - 1].Text;
                 if( i + 2 != to )
                 {
-                    // ROLE_Authority == Role, or Level.NetMode on the right
+                    // Handle swapped operands
                     if( i != from + 1 || !left.StartsWith( "role_" ) && !left.StartsWith( "nm_" ) ) break;
                 }
                 if( left.StartsWith( "role_" ) || left.StartsWith( "nm_" ) )
@@ -265,7 +265,7 @@ namespace NetCheck
                     (left, right) = (right, left);
                     op = op.Replace( '<', '#' ).Replace( '>', '<' ).Replace( '#', '>' );
                 }
-                // An actor that's never sent is its own boss everywhere, but the Role of its Instigator still counts
+                // Non-replicated actors have ROLE_Authority on every side, but we can still check the Role of the Instigator
                 if( IsAlone && (left == "role" || left == "remoterole") && !At( i - 2, "." ) && !At( to - 2, "." ) ) break;
                 var both = Compare( left, op, right, i >= 3 ? _Tokens[i - 3].Text : "" );
                 return (sides & both.True, sides & both.False);
@@ -279,7 +279,7 @@ namespace NetCheck
         {
             if( left == "game" && (before == "level" || before == "worldinfo") && right == "none" )
             {
-                // Only the server has a GameInfo
+                // GameInfo only exists on the server
                 return op == "!=" ? (Sides.Server, Sides.Client) : op == "==" ? (Sides.Client, Sides.Server) : (Sides.Both, Sides.Both);
             }
 
@@ -288,14 +288,14 @@ namespace NetCheck
             if( left == "role" || left == "remoterole" )
             {
                 order = new[] { "role_none", "role_dumbproxy", "role_simulatedproxy", "role_autonomousproxy", "role_authority" };
-                // The two are swapped on a client
+                // Role and RemoteRole are swapped on clients
                 bool isRemote = left == "remoterole";
                 who = x => x == "role_authority" != isRemote ? Sides.Server : x == "role_autonomousproxy" && !isRemote ? Sides.Owner : Sides.Client;
             }
             else if( left == "netmode" )
             {
                 order = new[] { "nm_standalone", "nm_dedicatedserver", "nm_listenserver", "nm_client" };
-                // Nothing has to be sent in a game without other players
+                // Standalone games don't replicate anything
                 who = x => x == "nm_client" ? Sides.Client : x == "nm_dedicatedserver" ? Sides.Dedicated : x == "nm_listenserver" ? Sides.Host : Sides.Nowhere;
             }
             else return (Sides.Both, Sides.Both);

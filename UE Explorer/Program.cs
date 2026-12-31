@@ -52,7 +52,7 @@ namespace UEExplorer
                 {
                     //Thread.CurrentThread.CurrentCulture = CultureInfo.InstalledUICulture;
                     var app = new SingleInstanceApplication();
-                    // The window that's already open may have been started from another folder.
+                    // The running instance might have a different working directory, so pass full paths
                     string[] commandLine = Environment.GetCommandLineArgs();
                     for (int i = 1; i < commandLine.Length; ++i)
                     {
@@ -62,7 +62,7 @@ namespace UEExplorer
                         }
                     }
 
-                    // Otherwise you get the plain .NET window for anything that goes wrong after a click.
+                    // Handle exceptions in UI events too, otherwise .NET shows its default dialog
                     Application.ThreadException += (_, e) => ExceptionDialog.Show("Internal crash!", e.Exception);
                     app.Run(commandLine);
                 }
@@ -135,7 +135,7 @@ namespace UEExplorer
 
             public static void StartLogStream()
             {
-                // The log of another window is in use, so try a few names.
+                // Another instance might have locked the log file, so try a few different names
                 for (int i = 0; i < 20; ++i)
                 {
                     string logPath = string.Format(LogFilePath,
@@ -148,7 +148,7 @@ namespace UEExplorer
                     }
                     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                     {
-                        // No log is better than no program.
+                        // Continue without a log file
                     }
                 }
             }
@@ -413,7 +413,7 @@ namespace UEExplorer
         {
             if (undo)
             {
-                // Most file types have an icon of their own, leave those alone.
+                // Don't replace the icons of file types that already have one
                 string icon;
                 using (var xkey = key.OpenSubKey("DefaultIcon"))
                 {

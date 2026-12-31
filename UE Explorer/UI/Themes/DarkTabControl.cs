@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace UEExplorer.UI.Themes
 {
     /// <summary>
-    /// Draws the tabs of a tab control, because Windows only has light ones.
+    /// Owner-drawn tab control because Windows does not support dark tabs.
     /// </summary>
     internal static class DarkTabControl
     {
@@ -34,7 +34,7 @@ namespace UEExplorer.UI.Themes
             }
         }
 
-        /// The arrows that show up when there's no room for all tabs
+        /// Scroll arrows, shown if there is not enough room for all tabs
         private static void SetArrowTheme(TabControl tabControl, string theme)
         {
             if (!tabControl.IsHandleCreated)
@@ -54,7 +54,7 @@ namespace UEExplorer.UI.Themes
                 .GetMethod("SetStyle", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?.Invoke(tabControl, new object[] { PaintStyles, value });
 
-        // A control that paints itself doesn't pass its font on to Windows, and then the tabs get the wrong size.
+        // Owner-drawn controls don't send WM_SETFONT, so we have to do that to get the correct tab size
         private static void OnHandleCreated(object sender, EventArgs e)
         {
             const int WM_SETFONT = 0x30;

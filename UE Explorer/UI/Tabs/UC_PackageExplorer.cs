@@ -55,7 +55,7 @@ namespace UEExplorer.UI.Tabs
 
         private void UC_PackageExplorer_Load(object sender, EventArgs e)
         {
-            // The window may have been wider the last time.
+            // The window might have been wider in the last session
             int maxDistance = splitContainer1.Width - splitContainer1.Panel2MinSize - splitContainer1.SplitterWidth;
             splitContainer1.SplitterDistance = Math.Max( splitContainer1.Panel1MinSize,
                 Math.Min( Settings.Default.PackageExplorer_SplitterDistance, maxDistance ) );
@@ -87,7 +87,7 @@ namespace UEExplorer.UI.Tabs
 
         void ContextMenu_ContextMenuOpening( object sender, System.Windows.Controls.ContextMenuEventArgs e )
         {
-            // The searches take a single line.
+            // The search box only accepts a single line
             var selection = GetSelection();
             var visibility = selection.Length > 0 && selection.IndexOf( '\n' ) == -1
                 ? System.Windows.Visibility.Visible
@@ -427,7 +427,7 @@ namespace UEExplorer.UI.Tabs
             ProgressStatus.ResetStatus();
             ProgressStatus.ResetValue();
             
-            // The lists may still be loading
+            // The lists might still be loading
             _CancellationTokenSource.Cancel();
             if ( disposing )
             {
@@ -553,7 +553,7 @@ namespace UEExplorer.UI.Tabs
             }
         }
 
-        /// The pages that are filled already, or are being filled right now. A list can also be empty because of its filter.
+        /// Pages that are loaded or currently loading. We can't check if the list is empty because the filter might have hidden everything.
         private readonly HashSet<TabPage> _LoadedPages = new HashSet<TabPage>();
 
         private void CreateNamesList()
@@ -989,7 +989,7 @@ namespace UEExplorer.UI.Tabs
                     SetContentTitle( newTitle, false );
                 }
 
-                // The history remembers the title along with the text, so this comes last.
+                // Must be last because the history stores the title along with the text
                 SetContentText( unrealDecompilable, content );
             }
             catch( Exception except )
@@ -1076,7 +1076,7 @@ namespace UEExplorer.UI.Tabs
                 case MouseButtons.Right:
                     _SuppressNodeSelect = true;
                     ShowNodeContextMenuStrip( TreeView_Content, e, _OnContentItemClicked );
-                    // Nothing gets selected if it already was.
+                    // AfterSelect does not fire if the node was already selected
                     _SuppressNodeSelect = false;
                     break;
             }
@@ -1793,11 +1793,11 @@ namespace UEExplorer.UI.Tabs
         }
 
         /// <summary>
-        /// Shows the current class again after the options changed.
+        /// Refreshes the current class after changing the options.
         /// </summary>
         internal void RefreshClass()
         {
-            // Not when it's about something else of the class, e.g. its tokens.
+            // Skip this if we're displaying something else, e.g. the tokens of the class
             string title = Label_ObjectName.Text;
             if( title.Contains( " -> " ) && !title.EndsWith( SourceSuffix ) )
             {
@@ -1929,7 +1929,7 @@ namespace UEExplorer.UI.Tabs
 
         private void SelectNode( TreeNode node )
         {
-            // The node is gone when it's filtered out, or when its list with search results is closed.
+            // The node might have been filtered out, or removed along with the search results
             if( node?.TreeView == null || node.TreeView.IsDisposed ) 
                 return;
 
@@ -2041,7 +2041,7 @@ namespace UEExplorer.UI.Tabs
 
         private void ViewBufferFor( IBuffered target )
         {
-            // Imports have no bytes in this package.
+            // Imports have no data in this package
             if( target == null || target.GetBufferSize() == 0 )
             {
                 MessageBox.Show( Resources.NoTargetForViewBuffer );
@@ -2469,7 +2469,7 @@ namespace UEExplorer.UI.Tabs
         private TabPage _NetworkTab;
 
         /// <summary>
-        /// Lists the code that won't work online. It always reads the whole package, the classes use each other.
+        /// Runs the network checker. Always checks the whole package because the classes depend on each other.
         /// </summary>
         private void CheckNetworking( UClass uClass = null )
         {
@@ -2568,7 +2568,7 @@ namespace UEExplorer.UI.Tabs
                 page = objectGroup.Substring( protocol.Length + 1 ).ToLower();
             }
 
-            // A package that we can't decompress has no objects.
+            // Objects is null if we couldn't decompress the package
             var obj = _UnrealPackage.Objects == null ? null : _UnrealPackage.FindObjectByGroup( protocol == "" ? objectGroup : protocol );
             if( obj != null )
             {
@@ -2733,7 +2733,7 @@ namespace UEExplorer.UI.Tabs
         {
             foreach( var otherNode in collection.OfType<TreeNode>() )
             {
-                // The parent can have the same name, but a node can't go under itself.
+                // The parent class can have the same name, so make sure we don't attach the node to itself
                 if( otherNode == ignoredNode )
                 {
                     continue;

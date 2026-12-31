@@ -490,7 +490,7 @@ namespace UEExplorer.UI.Forms
             }
             catch (InvalidOperationException)
             {
-                // Not a readable file, go on without the saved structures.
+                // Ignore corrupt files and continue without the saved structures
                 return;
             }
 
@@ -572,7 +572,7 @@ namespace UEExplorer.UI.Forms
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
             }
 
-            // The rest is found again when the object is opened.
+            // The rest gets rebuilt when the object is opened
             var saved = new HexMetaInfo
             {
                 MetaInfoList = _Patterns.MetaInfoList.Where(i => i.Tag == null && i.Color != Color.Red).ToList()
@@ -683,7 +683,7 @@ namespace UEExplorer.UI.Forms
         }
 
         /// <summary>
-        /// Call this after the changes are saved.
+        /// Must be called after saving the changes.
         /// </summary>
         public void ClearModifiedCells()
         {
@@ -1767,7 +1767,7 @@ namespace UEExplorer.UI.Forms
             CopyText(text);
         }
 
-        /// The clipboard doesn't take an empty text.
+        /// The clipboard throws if the text is empty.
         private static void CopyText(string? text)
         {
             if (!string.IsNullOrEmpty(text))
@@ -1962,7 +1962,7 @@ namespace UEExplorer.UI.Forms
 
         private void pasteToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            // Either "0A FF" or "0AFF"
+            // Accept both "0A FF" and "0AFF"
             string text = new(Clipboard.GetText().Where(c => !char.IsWhiteSpace(c)).ToArray());
             if (text.Length == 0 || text.Length % 2 != 0 || !text.All(Uri.IsHexDigit))
             {
@@ -2063,7 +2063,7 @@ namespace UEExplorer.UI.Forms
         }
 
         /// <summary>
-        /// Writes a name or object index. The new one has to take up as many bytes as the old one.
+        /// Writes a name or object index. The new index must have the same size as the old one.
         /// </summary>
         private bool SetCellStructIndex(HexMetaInfo.BytesMetaInfo cellStruct, IUnrealStream archive,
             Action<UnrealWriter> write)
@@ -2078,7 +2078,7 @@ namespace UEExplorer.UI.Forms
                 archive.Version < (uint)PackageObjectLegacyVersion.CompactIndexDeprecated &&
                 archive.Package.Build != UnrealPackage.GameBuild.BuildName.BioShock)
             {
-                // Tell the reader that more bytes follow, and then add nothing with those.
+                // Set the continuation bit and pad the index with zeros
                 int length = buffer.Length;
                 Array.Resize(ref buffer, cellStruct.Size);
                 buffer[length - 1] |= (byte)(length == 1 ? 0x40 : 0x80);

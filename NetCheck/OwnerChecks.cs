@@ -5,12 +5,12 @@ using System.Linq;
 
 namespace NetCheck
 {
-    /// <summary>What the player who holds the gun misses while everything is fine for the others.</summary>
+    /// <summary>Finds things that only the owning client misses.</summary>
     public partial class NetChecker
     {
         private static readonly HashSet<string> SoundCalls = new HashSet<string> { "playownedsound", "playsound", "playfullsound", "clientplaysound", "demoplaysound" };
 
-        /// <summary>AActor::execPlayOwnedSound on the server skips the player who owns it, their own game is supposed to play it.</summary>
+        /// <summary>On the server, AActor::execPlayOwnedSound skips the owner because the owning client is supposed to play the sound itself.</summary>
         private void CheckOwnedSounds( ICollection<ScriptClass> report, List<Finding> findings )
         {
             string Sound( Call c )
@@ -28,7 +28,7 @@ namespace NetCheck
                 var side = SideAt( call );
                 if( !side.HasFlag( Sides.Dedicated ) || (side & Sides.Owner) != 0 || IsServerOnly( c ) || IsUnused( call.In ) ) continue;
                 if( !IsA( call.On, "weapon", "pawn" ) || IsMonster( call.On ) || IsForBots( call ) ) continue;
-                // The same sound from somewhere that the player's own game does get to
+                // The owning client plays the same sound somewhere else
                 if( heard[Sound( call )].Any( x => Related( x.In.Owner, c ) ) ) continue;
                 var t = c.Tokens[call.Token];
                 Report( findings, "owner-misses-sound", Severity.Warning, c, t.Pos, t.Length,
@@ -37,7 +37,7 @@ namespace NetCheck
             }
         }
 
-        /// <summary>if( AIController( Instigator.Controller ) != None ) in front of it, bots have no game of their own.</summary>
+        /// <summary>Checks for an AIController test. Bots don't have a client.</summary>
         private static bool IsForBots( Call call )
         {
             var c = call.In.Owner;
@@ -58,7 +58,7 @@ namespace NetCheck
             return false;
         }
 
-        /// <summary>Clients run PostBeginPlay and PostNetBeginPlay both.</summary>
+        /// <summary>Clients call both PostBeginPlay and PostNetBeginPlay.</summary>
         private void CheckStarts( ICollection<ScriptClass> report, List<Finding> findings )
         {
             foreach( var c in report )
@@ -71,7 +71,7 @@ namespace NetCheck
                     if( y.IsSuper || y.Target == null || y.Target.IsNative || (SideAt( y ) & Sides.Client) == 0 ) continue;
                     var x = _CallsIn[first].FirstOrDefault( z => !z.IsSuper && z.Target == y.Target && (SideAt( z ) & SideAt( y ) & Sides.Client) != 0 );
                     if( x == null || !_CallsIn[y.Target].Any( z => z.Name == "spawn" && (SideAt( z ) & Sides.Client) != 0 && !IsOnce( z ) ) ) continue;
-                    // The other one may be in a parent, and that one can be stock code
+                    // One of these might be inherited from a stock class
                     var (here, there) = second.Owner == c ? (y, x) : (x, y);
                     var t = c.Tokens[here.Token];
                     var f = Report( findings, "runs-twice", Severity.Hint, c, t.Pos, t.Length,
@@ -82,7 +82,7 @@ namespace NetCheck
             }
         }
 
-        /// <summary>if( Smoke == None ) Smoke = Spawn( ... ), the second time that does nothing.</summary>
+        /// <summary>Checks for if( Smoke == None ) Smoke = Spawn( ... ). This only spawns once.</summary>
         private static bool IsOnce( Call spawn )
         {
             var tokens = spawn.In.Owner.Tokens;
@@ -98,7 +98,7 @@ namespace NetCheck
             return string.Join( " ", tokens.Skip( c.Token + 1 ).Take( c.In.Owner.Close( c.Token + 1 ) - c.Token ).Select( t => t.Text ) );
         }
 
-        /// <summary>A bool parameter that nobody ever gives anything but False.</summary>
+        /// <summary>Checks for bool parameters that are always False.</summary>
         private bool IsAlwaysFalse( ScriptFunction f, string name )
         {
             int at = f.Params.FindIndex( p => p.Name.Equals( name, StringComparison.OrdinalIgnoreCase ) && p.Type == "bool" );
@@ -123,7 +123,7 @@ namespace NetCheck
             return any;
         }
 
-        /// <summary>if( bReplicate &amp;&amp; ... ) ClientSetHeat( Heat ), and nobody ever asks for bReplicate.</summary>
+        /// <summary>Checks for optional replication that no caller ever asks for, e.g. if( bReplicate &amp;&amp; ... ) ClientSetHeat( Heat )</summary>
         private bool IsNeverReached( Call call )
         {
             if( !IsServer( SideAt( call ) & Sides.Server ) ) return true;
@@ -144,13 +144,13 @@ namespace NetCheck
         }
 
         /// <summary>
-        /// Both sides count something up by themselves, and then the server adds something that clients never hear about.
-        /// Blocking a shot heats up the gun on the server only.
+        /// Finds counters that both sides update independently, where the server also makes changes that never get replicated,
+        /// e.g. blocking a shot only heats up the gun on the server.
         /// </summary>
         private void CheckCounters( ICollection<ScriptClass> report, List<Finding> findings )
         {
             var silent = new Dictionary<ScriptFunction, bool>();
-            // A function for the client that nothing on the server ever calls
+            // Client function that the server never calls
             bool IsSilent( ScriptFunction f )
             {
                 if( silent.TryGetValue( f, out bool known ) ) return known;
@@ -165,7 +165,7 @@ namespace NetCheck
                 if( !report.Contains( v.Owner ) || !IsA( v.Owner, "inventory", "pawn", "weaponfire" ) || v.Type != "int" && v.Type != "float" && v.Type != "byte" ) continue;
                 if( FindReplicated( v.Owner, v.Name.ToLowerInvariant() ) != null || IsEngineVar( v ) || IsSetting( v ) ) continue;
                 var writes = group.Where( a => a.IsWrite ).ToList();
-                // The server corrects it now and then
+                // The server syncs it periodically
                 if( writes.Any( a => IsFromServer( a ) || DirectionOf( a.In ) == Direction.ToClient && !IsSilent( a.In ) ) ) continue;
                 var shown = group.FirstOrDefault( a => a.IsRead && (ReadAt( a ) & Sides.Owner) != 0
                     && (!ReadAt( a ).HasFlag( Sides.Dedicated ) || a.In.Name.Equals( "ChargeBar", StringComparison.OrdinalIgnoreCase )) && !(DirectionOf( a.In ) == Direction.ToClient && IsSilent( a.In )) );
@@ -175,7 +175,7 @@ namespace NetCheck
                     if( (SideAt( w ) & Sides.Owner) == 0 || !SideAt( w ).HasFlag( Sides.Dedicated ) || !IsCount( w ) ) continue;
                     var calls = _CallsOf[w.In].ToList();
                     var from = calls.OrderBy( x => x.In.Owner == w.In.Owner ? 0 : 1 ).FirstOrDefault( x => !x.IsSuper && report.Contains( x.In.Owner ) && IsServer( SideAt( x ) ) && SideAt( x ).HasFlag( Sides.Dedicated ) && !TellsClient( x.In ) && !IsUnused( x.In )
-                        // The player's own game asked for it, and it already did the same by itself
+                        // The owning client requested this and already updated its own counter
                         && DirectionOf( x.In ) != Direction.ToServer
                         && !calls.Any( o => o != x && (SideAt( o ) & Sides.Owner) != 0 && Arguments( o ) == Arguments( x ) ) );
                     if( from == null ) continue;
@@ -190,7 +190,7 @@ namespace NetCheck
             }
         }
 
-        /// <summary>X += 1, X--, ++X, X = FClamp( X + 1, 0, 10 )</summary>
+        /// <summary>Checks for X += 1, X--, ++X, X = FClamp( X + 1, 0, 10 )</summary>
         private static bool IsCount( Access a )
         {
             var tokens = a.In.Owner.Tokens;

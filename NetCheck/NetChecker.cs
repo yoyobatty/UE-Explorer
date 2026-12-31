@@ -13,10 +13,10 @@ namespace NetCheck
         public Severity Severity;
         public ScriptClass Class;
         public int Pos, Length;
-        /// <summary>It's something that a replication block in this class can have in it.</summary>
+        /// <summary>True if this can be added to a replication block in this class.</summary>
         public bool CanReplicate = true;
         public int Line => Class.LineOf( Pos );
-        /// <summary>What's wrong in a few words, for lists.</summary>
+        /// <summary>Short description for lists.</summary>
         public string Title => Titles.TryGetValue( Rule, out string title ) ? title : Rule;
 
         public static ICollection<string> Rules => Titles.Keys;
@@ -61,13 +61,13 @@ namespace NetCheck
             { "default-value", "UCC reads this value wrong" }
         };
 
-        /// <summary>Other places that matter, like where the server sets the variable.</summary>
+        /// <summary>Related locations, e.g. where the server sets the variable.</summary>
         public List<(ScriptClass Class, int Pos, string Text)> Related = new List<(ScriptClass, int, string)>();
     }
 
     /// <summary>
-    /// Finds code that works offline but not online: variables and functions that need replication, and
-    /// replication that can't work. What the engine does is in AActor::ProcessRemoteFunction (UnScript.cpp).
+    /// Finds code that works offline but not online, i.e. missing replication statements and
+    /// replication statements that don't work. See AActor::ProcessRemoteFunction (UnScript.cpp).
     /// </summary>
     public partial class NetChecker
     {
@@ -77,9 +77,9 @@ namespace NetCheck
             public ScriptVar Var;
             public int Token;
             public bool IsRead, IsWrite, IsForeign;
-            /// <summary>Writes Thing.X and not all of Thing.</summary>
+            /// <summary>True if this writes to a member (Thing.X) instead of the variable itself.</summary>
             public bool IsMember;
-            /// <summary>What's in front of the dot, like the Weapon in Weapon.Ammo.</summary>
+            /// <summary>The expression before the dot, e.g. Weapon in Weapon.Ammo.</summary>
             public Access Via;
         }
 
@@ -105,24 +105,24 @@ namespace NetCheck
         private readonly List<(ScriptFunction In, ScriptClass Class, int Token, bool HasOwner)> _Spawns = new List<(ScriptFunction, ScriptClass, int, bool)>();
         private readonly HashSet<ScriptClass> _SetsRemoteRole = new HashSet<ScriptClass>(), _SetsOwner = new HashSet<ScriptClass>();
 
-        // Only clients (and whoever hosts a listen server) have these
+        // These only exist on clients and listen servers
         private static readonly string[] ClientFamilies = { "hud", "interaction", "guicomponent", "localmessage", "playerinput", "guicontroller", "console", "scoreboard", "fontinfo", "menu" };
-        // The engine asks for these on clients only
+        // The engine only calls these on clients
         private static readonly HashSet<string> ClientEvents = new HashSet<string>
         {
             "renderoverlays", "postnetreceive", "vehiclestatereceived", "rendertexture", "postrender", "postrender2d", "prerender", "drawhud", "clienttrigger",
             "displaydebug", "playertick", "playerinput", "initinputsystem", "clientvehiclerendering", "drawvehiclehud", "newdrawweaponinfo", "drawweaponinfo", "replicatedevent"
         };
-        // Finding a path is something bots do
+        // Pathfinding is only used by bots
         private static readonly HashSet<string> ServerEvents = new HashSet<string> { "specialhandling", "specialcost", "suggestmovepreparation", "proceedwithmove", "possessedby",
             "lockonwarning", "takewaterdamage", "breathtimer", "attemptfire", "takedamage", "hearnoise", "seeplayer", "seemonster", "enemynotvisible" };
-        // The HUD calls these, and the stock HUD only gets loaded when something in the package mentions it
+        // Called by the HUD. We need to list these because the stock HUD only gets loaded if the package references it.
         private static readonly HashSet<string> HudAsks = new HashSet<string> { "chargebar", "getammocount", "wantszoomfade" };
         private static readonly HashSet<string> StartEvents = new HashSet<string> { "prebeginplay", "beginplay", "postbeginplay", "postnetbeginplay", "setinitialstate", "reset" };
         private static readonly string[] Owned = { "controller", "pawn", "inventory", "playerreplicationinfo", "linkedreplicationinfo" };
         private static readonly string[] Effects = { "emitter", "xemitter", "effects", "projector" };
 
-        /// <param name="find">Gets a class by its package and name in lower case, or null. The package is null if it's not known.</param>
+        /// <param name="find">Finds a class by its lower case package and class name. Returns null if there is no such class. Package can be null.</param>
         public NetChecker( Func<string, string, ScriptClass> find )
         {
             _Find = find;
@@ -152,14 +152,14 @@ namespace NetCheck
         private readonly Dictionary<ScriptClass, bool> _Networked = new Dictionary<ScriptClass, bool>();
         private readonly Dictionary<ScriptClass, Dictionary<string, ScriptFunction[]>> _Functions = new Dictionary<ScriptClass, Dictionary<string, ScriptFunction[]>>();
 
-        /// <summary>The class and its parents, nearest first.</summary>
+        /// <summary>Returns the class and its parents, starting with the class itself.</summary>
         private ScriptClass[] Chain( ScriptClass c )
         {
             if( c == null ) return NoClasses;
             if( _Chains.TryGetValue( c, out var chain ) ) return chain;
             var list = new List<ScriptClass>();
             for( var x = c; x != null && !list.Contains( x ); x = ParentOf( x ) ) list.Add( x );
-            // The last parent may be a class that we don't have, its name still says something
+            // We might not have the source of the last parent, but we still know its name
             _Families[c] = new HashSet<string>( list.Select( x => x.Name ).Concat( list.Where( x => x.Parent != null ).Select( x => x.Parent ) ) );
             return _Chains[c] = list.ToArray();
         }
@@ -197,12 +197,12 @@ namespace NetCheck
             return null;
         }
 
-        /// <summary>Do clients get the server's copy of this actor?</summary>
+        /// <summary>Checks if the server replicates this actor to clients.</summary>
         private bool IsNetworked( ScriptClass c )
         {
             if( _Networked.TryGetValue( c, out bool known ) ) return known;
             bool networked = GetNetworked( c );
-            // Some functions still have to be read for this, don't keep the answer until then
+            // We haven't parsed all of the functions we need yet, so don't cache the result
             if( _AllRead ) _Networked[c] = networked;
             return networked;
         }
@@ -211,9 +211,9 @@ namespace NetCheck
 
         private bool GetNetworked( ScriptClass c )
         {
-            // A MessagingSpectator is a player that the server makes up for the web admin, and nobody spawns a DamageType
+            // MessagingSpectators are server-side players for the web admin. DamageTypes never get spawned.
             if( !IsA( c, "actor" ) || IsClientOnly( c ) || IsA( c, "messagingspectator", "damagetype" ) ) return false;
-            // The login code sets the RemoteRole of a player
+            // The login code sets the RemoteRole for players
             if( IsA( c, "playercontroller" ) ) return true;
             string role = Default( c, "remoterole" );
             return role != null && role != "role_none" || Chain( c ).Any( _SetsRemoteRole.Contains );
@@ -221,12 +221,12 @@ namespace NetCheck
 
         private bool IsClientOnly( ScriptClass c ) => IsA( c, ClientFamilies );
         private bool IsServerOnly( ScriptClass c ) => IsA( c, "gameinfo", "gamerules", "aicontroller", "accesscontrol", "mutator", "messagingspectator", "webapplication", "xwebquery" ) && !IsNetworked( c );
-        // The player's own controller and pawn also run functions that aren't simulated
+        // Autonomous proxies can also run non-simulated functions
         private bool IsAutonomous( ScriptClass c ) => IsA( c, "playercontroller", "pawn" ) && !IsMonster( c );
 
         private readonly Dictionary<ScriptClass, bool> _Monsters = new Dictionary<ScriptClass, bool>();
 
-        /// <summary>A pawn that no player ever plays as.</summary>
+        /// <summary>Checks if this is a pawn that players never control.</summary>
         private bool IsMonster( ScriptClass c )
         {
             if( c == null || !IsA( c, "pawn" ) ) return false;
@@ -236,7 +236,7 @@ namespace NetCheck
                 || !IsA( c, "vehicle" ) && !IsPlayed( c ) && brain != null && brain != "aicontroller" && (brain == "none" || IsA( Find( brain ), "aicontroller" ) && !IsA( Find( brain ), "bot" ));
         }
 
-        /// <summary>A game mode has it for its players, or it has commands for them.</summary>
+        /// <summary>Checks if a GameInfo uses this class for players, or if it has exec functions.</summary>
         private bool IsPlayed( ScriptClass c )
         {
             _Players ??= new HashSet<string>( _Loaded.Select( x => x.Defaults.TryGetValue( "defaultplayerclassname", out string name ) ? name.Trim( '"' ).Split( '.' ).Last().ToLowerInvariant() : "" ) );
@@ -247,7 +247,7 @@ namespace NetCheck
         private HashSet<string> _Players;
         private static readonly HashSet<string> StockPawns = new HashSet<string> { "pawn", "unrealpawn", "xpawn" };
 
-        /// <summary>Unreal 3 writes reliable and server in front of the function, and only has variables in the block.</summary>
+        /// <summary>UE3 has the reliable/unreliable and client/server keywords in the function declaration. The replication block only contains variables.</summary>
         private bool IsUnreal3 => Find( "worldinfo" ) != null;
 
         private Direction DirectionOf( ScriptFunction f )
@@ -257,14 +257,14 @@ namespace NetCheck
             return FindReplicated( f.Owner, f.Name.ToLowerInvariant() )?.Direction ?? Direction.None;
         }
 
-        /// <summary>The parents of the reported classes that weren't found. All classes end at Object.</summary>
+        /// <summary>Missing parent classes of the classes we're checking.</summary>
         public SortedSet<string> MissingParents { get; } = new SortedSet<string>();
 
-        /// <param name="classes">Everything that may use the checked classes, like the rest of their packages.</param>
-        /// <param name="report">The classes to report on.</param>
+        /// <param name="classes">All classes that might use the checked classes, e.g. the rest of the package.</param>
+        /// <param name="report">Classes to report on.</param>
         public List<Finding> Check( IEnumerable<ScriptClass> classes, ICollection<ScriptClass> report )
         {
-            // Always in the same order, or the same problem names another line when somebody checks one file
+            // Sort these so we always report the same line, even if we only check a single file
             classes = classes.OrderBy( c => c.Path, StringComparer.OrdinalIgnoreCase ).ThenBy( c => c.Name, StringComparer.Ordinal ).ToList();
             foreach( var c in classes ) _Classes[c.Name] = c;
             foreach( var c in classes.Where( report.Contains ) ) _Classes[c.Name] = c;
@@ -299,7 +299,7 @@ namespace NetCheck
             CheckStarts( report, findings );
             CheckCounters( report, findings );
             CheckPackages( report, findings );
-            // Calling a function on Level.Game is one problem, not two
+            // Don't report function calls on Level.Game twice
             var games = new HashSet<(ScriptClass, int)>( findings.Where( f => f.Rule == "no-game-on-clients" ).Select( f => (f.Class, f.Line) ) );
             findings.RemoveAll( f => f.Rule == "call-does-nothing" && games.Contains( (f.Class, f.Line) ) );
             return findings.Where( f => !IsMuted( f ) ).OrderBy( f => f.Class.Path ).ThenBy( f => f.Pos ).ToList();
@@ -335,7 +335,7 @@ namespace NetCheck
         private readonly Dictionary<ScriptFunction, (Sides True, Sides False)> _Answers = new Dictionary<ScriptFunction, (Sides, Sides)>();
         private static readonly (Sides True, Sides False) Anything = (Sides.Both, Sides.Both);
 
-        /// <summary>IsDebugModeAllowed() is Level.NetMode == NM_Standalone somewhere else.</summary>
+        /// <summary>IsDebugModeAllowed() is a wrapper for Level.NetMode == NM_Standalone.</summary>
         private (Sides True, Sides False)? AnswerOf( ScriptClass c, int from, int to )
         {
             int last = -1;
@@ -355,7 +355,7 @@ namespace NetCheck
             foreach( var target in targets )
             {
                 var one = AnswerOf( target );
-                // Whoever skips the function gets False
+                // Skipped functions return False
                 var runs = call.IsForeign || target.IsStatic ? Sides.Both : CanRun( target );
                 all = (all.True | one.True & runs, all.False | one.False | ~runs & Sides.Both);
             }
@@ -365,7 +365,7 @@ namespace NetCheck
         private (Sides True, Sides False) AnswerOf( ScriptFunction f )
         {
             if( f.IsNative || f.IsEmpty || f.ReturnType != "bool" || f.To - f.From > 80 || !_Whole.Contains( f.Owner ) ) return Anything;
-            // A mod can put something else in a delegate, or in a hook that's only there to be changed
+            // Mods can override these hooks and reassign delegates
             if( f.Flags.Contains( "delegate" ) || f.To - f.From <= 3 && !f.IsStatic && !f.Flags.Contains( "final" ) && !f.Flags.Contains( "private" ) ) return Anything;
             if( _Answers.TryGetValue( f, out var known ) ) return known;
             int open = _Reading.IndexOf( f );
@@ -380,7 +380,7 @@ namespace NetCheck
             var reader = new SideReader( c, new Sides[c.Tokens.Length], null, i => CanBeSet( f, i ) ) { IsAlone = _Alone.Contains( c ), Answer = ( from, to ) => AnswerOf( c, from, to ) };
             reader.Read( f.From, f.To, false );
             _Reading.RemoveAt( at );
-            // Functions that call each other in a circle, the first one can't know more than the others
+            // Recursive calls. Stop here because we're already evaluating this function
             bool isCircle = _Circle <= at;
             if( _Circle >= at ) _Circle = int.MaxValue;
             return _Answers[f] = isCircle ? Anything : (reader.ReturnsTrue, reader.ReturnsFalse);
@@ -392,7 +392,7 @@ namespace NetCheck
             return f.Locals.ContainsKey( name ) ? PossibleLocal( f, name ) : FindVar( f.Owner, name ) is { } v ? Possible( v ) : Sides.Both;
         }
 
-        /// <summary>// netcheck: ok on the line, or on the one above it.</summary>
+        /// <summary>Checks for a "netcheck: ok" comment on this line or the line above it.</summary>
         private static bool IsMuted( Finding f )
         {
             string s = f.Class.Source;
@@ -400,7 +400,7 @@ namespace NetCheck
             int end = s.IndexOfAny( ends, f.Pos );
             int start = f.Pos == 0 ? 0 : s.LastIndexOfAny( ends, f.Pos - 1 ) + 1;
             if( HasOk( s.Substring( start, (end < 0 ? s.Length : end) - start ) ) ) return true;
-            // Or in a comment of its own on the line above
+            // Check for a separate comment on the line above
             string above = s.Substring( 0, start ).TrimEnd( ends );
             above = above.Substring( above.LastIndexOfAny( ends ) + 1 ).Trim();
             return above.StartsWith( "//" ) && HasOk( above );
@@ -418,7 +418,7 @@ namespace NetCheck
             for( int i = f.From; i < f.To; ++i )
             {
                 var t = tokens[i];
-                // That's the size of the array, nothing in it gets used
+                // ArrayCount(X) does not access the elements
                 if( t.Is( "arraycount" ) && i + 1 < f.To && tokens[i + 1].Is( "(" ) )
                 {
                     i = f.Owner.Close( i + 1 );
@@ -429,13 +429,13 @@ namespace NetCheck
             }
         }
 
-        /// <summary>Follows A.B(C).D and notes the variables and functions in it.</summary>
+        /// <summary>Parses an expression such as A.B(C).D and registers all variables and function calls in it.</summary>
         private void ReadChain( ScriptFunction f, int start, int end )
         {
             var self = f.Owner;
             var tokens = self.Tokens;
             string TextAt( int at ) => at < tokens.Length ? tokens[at].Text : "";
-            string type = null;         // the class of what's in front of the dot
+            string type = null;         // class of the expression before the dot
             Access last = null, before = null;
             Call lastCall = null;
             bool isStatic = false, isSuper = false, isGlobal = false;
@@ -492,7 +492,7 @@ namespace NetCheck
                 else if( isCall )
                 {
                     var target = on == null ? null : wasSuper ? FindFunction( type == self.Parent ? ParentOf( self ) : Find( type ), name ) : FindFunction( on, name, foreign || wasGlobal ? null : f.State );
-                    if( target == null && first && Find( name ) != null ) result = name;     // a cast
+                    if( target == null && first && Find( name ) != null ) result = name;     // typecast
                     else
                     {
                         result = target?.ReturnType;
@@ -512,7 +512,7 @@ namespace NetCheck
                             }
                         }
                         if( name == "setowner" ) _SetsOwner.Add( on ?? self );
-                        // Something.static.Name() counts, but only if it's known which class that is
+                        // Handle X.static.Name(), but only if we know the class
                         if( !isStatic || target != null )
                         {
                             lastCall = new Call { In = f, Target = target, Name = name, On = on, Token = i, IsForeign = foreign, IsSuper = wasSuper, Via = via };
@@ -528,7 +528,7 @@ namespace NetCheck
                 else
                 {
                     var v = on == null ? null : FindVar( on, name );
-                    // Slots[2].Holder.Health = 1 changes the Holder, not the Slots
+                    // Slots[2].Holder.Health = 1 writes to Holder, not to Slots
                     if( v == null && type != null && _Structs.TryGetValue( type, out var members ) && members.TryGetValue( name, out var member ) ) result = member.Type;
                     if( v != null )
                     {
@@ -542,13 +542,13 @@ namespace NetCheck
                     }
                     if( name == "remoterole" && !foreign && next + 1 < end && tokens[next].Is( "=" ) && !tokens[next + 1].Is( "role_none" ) )
                     {
-                        // UT3's Actor has a ForceNetRelevant() that does it, that says nothing about the classes below it
+                        // ForceNetRelevant() in UT3's Actor does this for its own purposes. Ignore it.
                         if( self.Name != "actor" ) _SetsRemoteRole.Add( self );
                     }
                 }
                 while( next < end && tokens[next].Is( "[" ) ) next = self.Close( next ) + 1;
 
-                // Position.X = 1 changes Position, Other.Health = 1 doesn't change Other
+                // Position.X = 1 writes to Position, but Other.Health = 1 does not write to Other
                 if( access != null ) last = access;
                 else if( !first && Find( type ) != null && !(name == "length" && last != null && last.Var.IsDynamicArray) || isCall ) last = null;
 
@@ -573,7 +573,7 @@ namespace NetCheck
                     {
                         last.IsWrite = true;
                         last.IsMember = access == null;
-                        // A = 1 alone doesn't read it
+                        // A plain assignment does not read the variable
                         last.IsRead = false;
                     }
                     else if( FillsOutParam( f, start, next ) ) last.IsWrite = true;
@@ -595,7 +595,7 @@ namespace NetCheck
             return null;
         }
 
-        /// <summary>Is start to end a whole argument that the function writes to?</summary>
+        /// <summary>Checks if the range is a complete argument for an out parameter.</summary>
         private bool FillsOutParam( ScriptFunction f, int start, int end )
         {
             var tokens = f.Owner.Tokens;
@@ -609,7 +609,7 @@ namespace NetCheck
             }
             if( i <= f.From || tokens[i - 1].Kind != TokenKind.Word ) return false;
             string name = tokens[i - 1].Text;
-            // The class in front isn't looked up here, a function with this name somewhere up the parents is close enough
+            // We don't resolve the class here. Any function with this name in one of the parent classes will do
             var target = FindFunction( f.Owner, name );
             if( target != null ) return index < target.Params.Count && target.Params[index].IsOut;
             return false;
@@ -621,23 +621,23 @@ namespace NetCheck
 
         #region Who runs what
 
-        /// <summary>The single player ladder and the level behind the menu.</summary>
+        /// <summary>Single player ladder and menu background classes.</summary>
         private static bool IsOffline( ScriptClass c ) => c.Name.StartsWith( "ut2sp_" ) || c.Name.StartsWith( "intro_" );
 
         private static bool IsDebug( ScriptFunction f ) => f.Name.IndexOf( "debug", StringComparison.OrdinalIgnoreCase ) >= 0 || f.Name.Equals( "DrawRoute", StringComparison.OrdinalIgnoreCase );
 
-        /// <summary>Only servers get there.</summary>
+        /// <summary>Only reachable on servers.</summary>
         private static bool IsServer( Sides side ) => side != Sides.Nowhere && (side & Sides.Client) == 0;
 
-        /// <summary>Only clients get there.</summary>
+        /// <summary>Only reachable on clients.</summary>
         private static bool IsClient( Sides side ) => side != Sides.Nowhere && (side & Sides.Server) == 0;
 
-        /// <summary>The clients that have this actor at all.</summary>
-        // Somebody who plays a monster runs all of it on their own game, so only the others can miss something
+        /// <summary>Clients that have a copy of this actor.</summary>
+        // The owning client runs all functions on its own pawn, so only the other clients matter here
         private Sides Audience( ScriptClass c ) =>
             IsA( c, "playercontroller", "inventory", "weaponfire" ) ? Sides.Owner : IsMonster( c ) ? Sides.Others : Sides.Client;
 
-        // ProcessState and GotoState aren't sent, clients only get to a state if something they run goes there
+        // The engine does not replicate state changes. Clients only enter a state if they call GotoState themselves
         private readonly Dictionary<string, List<(ScriptClass On, Sides Sides)>> _Entries = new Dictionary<string, List<(ScriptClass, Sides)>>();
         private bool _KnowsStates;
 
@@ -661,7 +661,7 @@ namespace NetCheck
                 if( (side & Sides.Client) == 0 ) continue;
                 var tokens = call.In.Owner.Tokens;
                 var name = tokens[Math.Min( call.Token + 2, tokens.Length - 1 )];
-                // GotoState( NextState ) could be any of them, GotoState( '' ) and GotoState( , 'Label' ) go nowhere new
+                // GotoState( NextState ) can go to any state. GotoState( '' ) and GotoState( , 'Label' ) don't enter a new one
                 if( name.Kind == TokenKind.Symbol || name.Text == "" || name.Is( "none" ) || name.Is( "initialstate" ) ) continue;
                 Add( name.Kind == TokenKind.Name ? name.Text : "*", call.On ?? call.In.Owner, side );
             }
@@ -670,7 +670,7 @@ namespace NetCheck
             _KnowsStates = true;
         }
 
-        /// <summary>Who can be in the state of this function?</summary>
+        /// <summary>Returns the sides that can be in this function's state.</summary>
         private Sides InState( ScriptFunction f )
         {
             if( f.State == null || !_KnowsStates || !IsNetworked( f.Owner ) || !_Whole.Contains( f.Owner ) || IsA( f.Owner, "playercontroller" ) ) return Sides.Both;
@@ -695,7 +695,7 @@ namespace NetCheck
         }
 
         private Sides SideAt( ScriptFunction f, int token ) => _Runs[f] & _Sides[f.Owner][token];
-        // Weapon.Fire() can't happen for somebody whose Weapon is always None
+        // Weapon.Fire() can't run on a side where Weapon is always None
         private Sides SideAt( Access a ) => SideAt( a.In, a.Token ) & Through( a.Via );
         private Sides SideAt( Call c ) => SideAt( c.In, c.Token ) & Through( c.Via );
         private Sides Through( Access via ) => via == null ? Sides.Both : Through( via.Via ) & Possible( via.Var );
@@ -707,13 +707,13 @@ namespace NetCheck
         private Dictionary<ScriptVar, Access[]> _Writes;
         private ILookup<ScriptFunction, Access> _AccessesIn;
         private ILookup<ScriptClass, (ScriptFunction In, ScriptClass Class, int Token, bool HasOwner)> _SpawnsOf;
-        /// <summary>A class with everything below it.</summary>
+        /// <summary>Returns the class and all of its subclasses.</summary>
         private ILookup<ScriptClass, ScriptClass> _Family;
         private HashSet<ScriptVar> _HasDefault;
 
         /// <summary>
-        /// Starts with every line that the checks around it don't rule out. Then it looks who can have something in the
-        /// variables and who has the actors, and tries again without the lines that turned out to be impossible.
+        /// Starts with every line that isn't excluded by a Role or NetMode check, then determines which side can have a non-default value in
+        /// each variable and which side has the actors. Repeats this without the lines that turned out to be unreachable.
         /// </summary>
         private void FindSides( ICollection<ScriptClass> report )
         {
@@ -732,7 +732,7 @@ namespace NetCheck
             NarrowDown();
             NarrowDown();
             FindLate();
-            // When somebody adds the missing replication, clients also get to what's behind if( Effect != None )
+            // Assume the missing replication statement is there, so clients can pass checks such as if( Effect != None )
             var missing = new List<Finding>();
             CheckVariables( report, missing );
             foreach( var f in missing )
@@ -752,7 +752,7 @@ namespace NetCheck
             FindStates();
             foreach( var x in possible ) _Possible[x.Key] = x.Value;
             foreach( var x in exists ) _Exists[x.Key] = x.Value;
-            // The first time around nobody has looked into functions like HasAuthority() yet, that's too early to tell
+            // Skip the first pass because we haven't evaluated wrappers such as HasAuthority() yet
             if( _CallAt != null )
             {
                 var made = _Whole.Where( IsMadeByClients ).ToList();
@@ -775,12 +775,12 @@ namespace NetCheck
 
         private static bool IsNothing( string value ) => value == "false" || value == "none" || value == "\"\"" || value.Trim( '0', '.', '-', '+' ) == "";
 
-        /// <summary>Who can have something else than 0, False or None in it.</summary>
+        /// <summary>Returns the sides that can have a value other than 0, False or None in this variable.</summary>
         private Sides Possible( ScriptVar v ) => _Possible.TryGetValue( v, out var sides ) ? sides : Sides.Both;
 
         private readonly Dictionary<(ScriptFunction, string), Sides> _Locals = new Dictionary<(ScriptFunction, string), Sides>();
 
-        /// <summary>G = DeathMatch(Level.Game) is None on clients, PC = Level.GetLocalPlayerController() on a dedicated server.</summary>
+        /// <summary>G = DeathMatch(Level.Game) is always None on clients. PC = Level.GetLocalPlayerController() is always None on dedicated servers.</summary>
         private Sides PossibleLocal( ScriptFunction f, string name )
         {
             if( _Locals.TryGetValue( (f, name), out var known ) ) return known;
@@ -789,7 +789,7 @@ namespace NetCheck
             for( int i = f.From; i + 1 < f.To && sides != Sides.Both; ++i )
             {
                 if( !tokens[i].Is( name ) || i > f.From && tokens[i - 1].Is( "." ) ) continue;
-                // It could also be filled in by a foreach or an out parameter
+                // foreach and out parameters can also set it
                 if( tokens[i - 1].Is( "," ) && (tokens[i + 1].Is( ")" ) || tokens[i + 1].Is( "," )) ) sides = Sides.Both;
                 if( !tokens[i + 1].Is( "=" ) ) continue;
                 int end = i + 2;
@@ -807,12 +807,12 @@ namespace NetCheck
 
         private Sides GetPossible( ScriptVar v )
         {
-            // The C++ code, the ini, a mapper or a class that we haven't seen could set it too
+            // Native code, the ini, the editor, or a class we don't have could also set it
             if( _Fixed.Contains( v ) || IsEngineVar( v ) || !_Whole.Contains( v.Owner ) || _HasDefault.Contains( v ) || v.Flags.Overlaps( SetElsewhere ) ) return Sides.Both;
             if( v.Flags.Contains( "editable" ) && !IsA( v.Owner, "inventory", "projectile", "weaponfire", "pawn", "controller" ) ) return Sides.Both;
             if( FindReplicated( v.Owner, v.Name.ToLowerInvariant() ) != null ) return Sides.Both;
             var sides = Sides.Nowhere;
-            // Nothing ever sets it. In a class with C++ code that could still happen in there
+            // Never set in script. Native classes might still set it in C++
             bool isCleared = !v.Owner.IsNative && !_Writes.ContainsKey( v );
             foreach( var a in _Writes.TryGetValue( v, out var writes ) ? writes : (IEnumerable<Access>)NoAccesses )
             {
@@ -826,13 +826,13 @@ namespace NetCheck
                 sides |= SideAt( a );
                 if( sides == Sides.Both ) return sides;
             }
-            // Only ever set to False or None, so whatever waits for it never happens
+            // Only ever set to False or None, so code that checks for it never runs
             return sides == Sides.Nowhere && !isCleared ? Sides.Both : sides;
         }
 
         private static readonly string[] SetElsewhere = { "config", "globalconfig", "localized", "input", "native", "travel" };
 
-        /// <summary>An actor that's never sent is only there for the ones who spawn it.</summary>
+        /// <summary>Non-replicated actors only exist on the side that spawned them.</summary>
         private Sides GetExists( ScriptClass c )
         {
             if( !IsA( c, "actor" ) || IsNetworked( c ) || IsPlaced( c ) || IsClientOnly( c ) || IsServerOnly( c ) ) return Sides.Both;
@@ -845,7 +845,7 @@ namespace NetCheck
             return sides == Sides.Nowhere ? Sides.Both : sides;
         }
 
-        /// <summary>Only the player's own game spawns it. What you spawn yourself is yours, so all its functions run.</summary>
+        /// <summary>Only spawned by the owning client. The client has authority over it, so it can run all functions.</summary>
         private bool IsMadeByClients( ScriptClass c )
         {
             if( !IsA( c, "actor" ) || !IsNetworked( c ) || IsPlaced( c ) || IsA( c, "controller", "pawn", "inventory" ) ) return false;
@@ -860,7 +860,7 @@ namespace NetCheck
 
         private HashSet<string> _Mentioned;
 
-        /// <summary>The classes that show up in other places than Spawn( class'This' ).</summary>
+        /// <summary>Classes that are referenced anywhere outside of Spawn( class'This' ).</summary>
         private HashSet<string> Mentioned
         {
             get
@@ -894,10 +894,10 @@ namespace NetCheck
         private readonly Dictionary<(string, ScriptClass), ScriptFunction[]> _Targets = new Dictionary<(string, ScriptClass), ScriptFunction[]>();
         private static readonly ScriptFunction[] NoFunctions = new ScriptFunction[0];
 
-        /// <summary>The functions that a call may end up in.</summary>
+        /// <summary>Returns all functions a call might resolve to.</summary>
         private IEnumerable<ScriptFunction> TargetsOf( Call call )
         {
-            // The engine calls this one back
+            // Called by the engine
             string name = call.Name == "settimer" ? "timer" : call.Name;
             if( call.IsSuper && call.Name != "settimer" ) return call.Target != null ? new[] { call.Target } : NoFunctions;
             if( call.On == null ) return _Named[name];
@@ -905,11 +905,11 @@ namespace NetCheck
             return _Targets[(name, call.On)] = _Named[name].Where( x => Related( x.Owner, call.On ) ).ToArray();
         }
 
-        /// <summary>Nobody seems to call it.</summary>
+        /// <summary>Returns true if we can't find any calls to this function.</summary>
         private static readonly string[] MadeByScript = { "projectile", "effects", "emitter", "xemitter", "projector", "weaponfire", "inventoryattachment", "damagetype" };
         private HashSet<string> _InUse;
 
-        /// <summary>Nothing in what we've read mentions the class, so it's probably an old one that nobody spawns anymore.</summary>
+        /// <summary>Returns true if nothing references this class, i.e. it's most likely unused.</summary>
         private bool IsUnused( ScriptClass c )
         {
             if( _InUse == null )
@@ -926,7 +926,7 @@ namespace NetCheck
                     foreach( string word in words )
                     {
                         if( word == x.Name || !_InUse.Add( word ) ) continue;
-                        // What a bomb spawns only counts if something drops that bomb. Its parents get used along with it
+                        // Only count references in classes that are used themselves. Parent classes count as used too
                         foreach( var used in byName[word].SelectMany( Chain ) ) if( done.Add( used ) ) queue.Enqueue( used );
                     }
                 }
@@ -942,20 +942,20 @@ namespace NetCheck
             if( _Named == null )
             {
                 _Named = _Loaded.SelectMany( c => c.Functions ).Where( f => !f.IsStateCode ).ToLookup( f => f.Name.ToLowerInvariant() );
-                // Its own Super.Something() doesn't mean that anybody calls Something
+                // Super.Something() is not a call to Something
                 _Called = new HashSet<string>( _Calls.Where( c => !c.IsSuper || !c.Name.Equals( c.In.Name, StringComparison.OrdinalIgnoreCase ) ).Select( c => c.Name ) );
                 _CallsIn = _Calls.ToLookup( c => c.In );
                 _CallsOf = _Calls.Where( c => c.Target != null ).ToLookup( c => c.Target );
             }
             var queue = new Queue<(ScriptFunction, ScriptClass)>();
-            // Which class it runs in, with everything below that. When one melee gun fires on clients, the other guns with the same parent still don't
+            // Track the class each function runs in. If one weapon calls it on clients, that doesn't mean its sibling classes do
             var runsIn = new Dictionary<ScriptFunction, Dictionary<ScriptClass, Sides>>();
 
             void AddFor( ScriptFunction f, ScriptClass self, Sides sides )
             {
                 sides &= CanRun( f );
                 if( !runsIn.TryGetValue( f, out var known ) ) known = runsIn[f] = new Dictionary<ScriptClass, Sides>();
-                // It's in so many by now that they may as well all count
+                // Give up and treat all of them as used
                 if( self != f.Owner && (known.Count > 40 || IsA( f.Owner, self.Name )) ) self = f.Owner;
                 known.TryGetValue( self, out var old );
                 var covered = old;
@@ -977,18 +977,18 @@ namespace NetCheck
                 var direction = f.IsStateCode ? Direction.None : DirectionOf( f );
                 if( IsClientOnly( f.Owner ) ) Add( f, Sides.Client );
                 else if( IsServerOnly( f.Owner ) ) Add( f, Sides.Server );
-                // The server runs it itself when there's no player to send it to
+                // The server runs the function locally if the actor has no owning client
                 else if( direction == Direction.ToClient ) Add( f, MayHaveOwner( f.Owner ) ? Sides.Owner : Sides.Server );
                 else if( direction == Direction.ToServer ) Add( f, Sides.Server );
                 else if( ClientEvents.Contains( name ) ) Add( f, Sides.Client );
                 else if( ServerEvents.Contains( name ) ) Add( f, Sides.Server );
-                // Admin commands and cheats get typed on the client too, but those are run by the server
+                // The server executes admin commands and cheats, even though they are typed on the client
                 else if( f.Flags.Contains( "exec" ) ) Add( f, IsA( f.Owner, "adminbase", "cheatmanager" ) ? Sides.Server : Sides.Owner );
-                // Clients only have a timer if something they run starts it
+                // Timers only run on clients if a simulated function starts them
                 else if( name == "timer" && !f.IsStateCode ) Add( f, Sides.Server );
                 else if( f.IsStateCode || f.Flags.Contains( "event" ) || !_Called.Contains( name ) || HudAsks.Contains( name ) || IsEngineEvent( f ) )
                 {
-                    // The engine only calls the simulated ones on a client
+                    // The engine only calls simulated events on clients
                     Add( f, Sides.Both );
                 }
             }
@@ -1008,7 +1008,7 @@ namespace NetCheck
                         var there = side;
                         if( direction == Direction.ToServer && (side & Sides.Client) != 0 ) there = Sides.Server;
                         else if( direction == Direction.ToClient && (side & Sides.Server) != 0 && MayHaveOwner( target.Owner ) ) there = Sides.Owner;
-                        // A new pawn isn't the player's own yet at this point, so clients skip what isn't simulated
+                        // The pawn isn't an autonomous proxy yet at this point, so clients skip non-simulated functions
                         if( BeforeOwned.Contains( f.Name.ToLowerInvariant() ) && !target.IsSimulated && IsA( target.Owner, "pawn" ) ) there &= Sides.Server;
                         AddFor( target, on != null && IsA( on, target.Owner.Name ) ? on : target.Owner, there );
                     }
@@ -1020,7 +1020,7 @@ namespace NetCheck
 
         private readonly HashSet<ScriptFunction> _Late = new HashSet<ScriptFunction>();
 
-        /// <summary>These run in the middle of the game too. The others only do when the map starts or when their own actor has just been spawned.</summary>
+        /// <summary>Functions that get called during the match, instead of just at level startup or right after spawning the actor.</summary>
         private void FindLate()
         {
             var early = new HashSet<ScriptFunction>();
@@ -1039,7 +1039,7 @@ namespace NetCheck
                 {
                     foreach( var target in TargetsOf( call ) )
                     {
-                        // A rocket that tells the GRI something does it when it's fired
+                        // Projectiles that notify the GRI do this when they are fired
                         if( call.Name == "settimer" || call.IsForeign && !IsFromTheStart( f.Owner ) && !IsNew( f, call.Token ) )
                         {
                             if( _Late.Add( target ) ) late.Enqueue( target );
@@ -1061,7 +1061,7 @@ namespace NetCheck
 
         private bool IsFromTheStart( ScriptClass c ) => IsA( c, "gameinfo", "mutator", "gamerules", "gamereplicationinfo", "levelinfo" );
 
-        /// <summary>Is the actor in front of this dot one that the same function has just spawned?</summary>
+        /// <summary>Checks if the actor before the dot was spawned in the same function.</summary>
         private static bool IsNew( ScriptFunction f, int token )
         {
             var tokens = f.Owner.Tokens;
@@ -1090,7 +1090,7 @@ namespace NetCheck
 
         private bool Related( ScriptClass a, ScriptClass b ) => IsA( a, b.Name ) || IsA( b, a.Name );
 
-        /// <summary>PostRender2D isn't one of them, everybody who sees a pawn draws its health bar with that.</summary>
+        /// <summary>PostRender2D is not in this list because it runs for every visible pawn.</summary>
         private static readonly HashSet<string> OwnScreen = new HashSet<string> { "drawhud", "displaydebug", "renderoverlays", "drawcrosshair", "specialdrawcrosshair", "drawweaponinfo" };
 
         private Sides CanRun( ScriptFunction f )
@@ -1099,18 +1099,18 @@ namespace NetCheck
             if( IsClientOnly( f.Owner ) ) return f.IsStatic ? Sides.Both : Sides.Client;
             if( IsServerOnly( f.Owner ) ) return f.IsStatic ? Sides.Both : Sides.Server;
             if( !f.IsStatic && _Exists.TryGetValue( f.Owner, out var exists ) ) all &= exists;
-            // A body is torn off, so on every client it has the last word and runs everything
+            // Corpses are torn off, so every client has authority over its own copy
             if( IsA( f.Owner, "pawn" ) && !IsA( f.Owner, "vehicle" ) && IsDying( f ) ) return Sides.Server | Sides.Client;
             all &= InState( f );
-            // The engine only runs the timers of the player's own pawn, or of a body that's on its own by now
+            // On clients, the engine only calls Timer() for autonomous proxies and torn off actors
             if( f.Name.Equals( "timer", StringComparison.OrdinalIgnoreCase ) && IsA( f.Owner, "pawn" ) && !IsA( f.Owner, "vehicle" ) && !IsDying( f ) ) all &= ~Sides.Others;
-            // State code needs a simulated state on every client, the player's own pawn too (AActor::ProcessState)
+            // State code only runs on clients if the state is simulated, even for autonomous proxies (AActor::ProcessState)
             if( f.IsStateCode && IsNetworked( f.Owner ) && !f.IsSimulated ) return Sides.Server;
             if( f.IsStatic ) return Sides.Both;
-            // What you see on the screen is drawn by your own game
+            // Rendering always happens locally
             if( (IsA( f.Owner, "inventory" ) || IsA( f.Owner, "pawn" ) && OwnScreen.Contains( f.Name.ToLowerInvariant() )) && f.Params.Any( p => p.Type == "canvas" ) ) all &= Sides.Host | Sides.Owner;
             if( !IsNetworked( f.Owner ) || _Alone.Contains( f.Owner ) || f.IsSimulated || f.IsNative ) return all;
-            // On other clients a player's pawn is only a copy, those skip it
+            // Other clients only have a simulated proxy of this pawn, so they skip it
             if( IsAutonomous( f.Owner ) || DirectionOf( f ) == Direction.ToClient ) return all & (Sides.Server | Sides.Owner);
             return all & Sides.Server;
         }
@@ -1157,7 +1157,7 @@ namespace NetCheck
             }
 
             if( c.Replicated.Count > 0 && IsA( c, "actor" ) && !IsClientOnly( c ) && !IsNetworked( c ) && !_Loaded.Any( x => x != c && IsA( x, c.Name ) && IsNetworked( x ) )
-                // A function call on an actor of a player opens a channel by itself
+                // Function calls on actors owned by a player open a channel if necessary
                 && (c.Replicated.Keys.Any( c.Vars.ContainsKey ) || !IsA( c, Owned ) && !HasOwner( c ))
                 && !(IsUE3 && IsPlaced( c )) )
             {
@@ -1175,7 +1175,7 @@ namespace NetCheck
 
         private readonly Dictionary<ScriptClass, bool> _MayHaveOwner = new Dictionary<ScriptClass, bool>();
 
-        /// <summary>Can it be an actor of a player? Only those send functions to somebody.</summary>
+        /// <summary>Checks if a player can own this actor. Replicated functions need an owning connection.</summary>
         private bool MayHaveOwner( ScriptClass c )
         {
             if( _MayHaveOwner.TryGetValue( c, out bool known ) ) return known;
@@ -1194,7 +1194,7 @@ namespace NetCheck
                 if( f.Flags.Contains( "exec" ) && IsA( c, "inventory" ) )
                 {
                     if( Uses( f, "nm_standalone" ) || IsForOffline( f ) ) continue;
-                    // The compiler only takes the ones that are new in this class, and not the ones in a state
+                    // The compiler only accepts functions declared in this class, outside of states
                     bool isNew = c.Functions.Any( x => x.State == null && x.Name == f.Name ) && FindFunction( ParentOf( c ), f.Name ) == null;
                     var exec = Report( findings, "exec-does-nothing", Severity.Hint, c, f.Pos, f.Name.Length,
                         $"{f.Name} is an exec function in an actor that clients only have a copy of, and it isn't simulated or replicated. Typing or binding it does nothing online.",
@@ -1204,17 +1204,17 @@ namespace NetCheck
                     exec.CanReplicate = isNew && !IsUnreal3;
                     continue;
                 }
-                // Clients don't follow the server into the state, they stay with what they had
+                // The engine does not replicate state changes, so clients stay in their current state
                 if( (InState( f ) & Sides.Client) == 0 || IsA( c, "pawn" ) && IsDying( f ) ) continue;
                 var parent = FindFunction( ParentOf( c ), f.Name, f.State );
                 if( parent == null || !parent.IsSimulated || parent.IsEmpty ) continue;
                 if( (_Runs[parent] & Sides.Client) == 0 || NotForClients.Contains( f.Name.ToLowerInvariant() ) ) continue;
-                // It ends itself on a client, or the server's explosion gets sent, so this one is meant to be for the server
+                // This is server-only on purpose if the actor destroys itself on clients or if the server replicates the explosion
                 if( !DoesSomething( f ) || c.NamesUsed.Contains( "btearoff" ) || _Spawns.Any( s => s.In == f && IsNetworked( s.Class ) ) ) continue;
-                // Losing the damage on a client is fine, the server does that. Losing what you see and hear isn't.
+                // We don't care if clients skip the damage code because the server handles it. We do care about effects and sounds.
                 bool shows = (IsVisible( f, c ) || IsVisible( parent, c )) && !IsUnused( c );
                 if( !shows && !_AccessesIn[parent].Any( a => a.IsWrite && (_Sides[parent.Owner][a.Token] & Sides.Client) != 0 ) ) continue;
-                // A timer that nobody starts doesn't help
+                // Ignore timers that never get started
                 var starter = f.Name.Equals( "timer", StringComparison.OrdinalIgnoreCase )
                     ? c.Functions.FirstOrDefault( x => !x.IsStateCode && !x.IsSimulated && StartEvents.Contains( x.Name.ToLowerInvariant() ) && Uses( x, "settimer" ) ) : null;
                 Report( findings, "lost-simulated", shows ? Severity.Warning : Severity.Hint, c, f.Pos, f.Name.Length,
@@ -1232,7 +1232,7 @@ namespace NetCheck
             "bhidden", "attachtobone", "setbonescale", "setbonerotation", "overlaymaterial", "setoverlaymaterial", "kill", "lighttype", "bdynamiclight", "settimer"
         };
 
-        // The server does the damage and counts the ammo, and only the server resets a round
+        // The server handles damage, ammo and round resets
         private static readonly HashSet<string> NotForClients = new HashSet<string> { "reset", "consumeammo", "displaydebug", "hurtradius", "targetedhurtradius", "takedamage" };
 
         private bool IsVisible( ScriptFunction f, ScriptClass c )
@@ -1241,7 +1241,7 @@ namespace NetCheck
             {
                 if( !Visible.Contains( f.Owner.Tokens[i].Text ) || (_Sides[f.Owner][i] & Sides.Client) == 0 ) continue;
                 if( !f.Owner.Tokens[i].Is( "settimer" ) ) return true;
-                // Starting a timer that's for the server isn't something you'd miss
+                // Skip timers that only matter to the server
                 var timer = FindFunction( c, "timer", f.State );
                 if( timer != null && !timer.IsEmpty && (timer.IsSimulated || FindFunction( ParentOf( timer.Owner ), "timer", f.State ) is { IsSimulated: true, IsEmpty: false }) ) return true;
             }
@@ -1254,7 +1254,7 @@ namespace NetCheck
             return false;
         }
 
-        /// <summary>A debug command that stops right away when you're online.</summary>
+        /// <summary>Checks for debug commands that return immediately in online games.</summary>
         private bool IsForOffline( ScriptFunction f )
         {
             var c = f.Owner;
@@ -1271,7 +1271,7 @@ namespace NetCheck
             return any;
         }
 
-        /// <summary>Would it call or change anything on a client if clients ran it?</summary>
+        /// <summary>Checks if the function would call or change anything on clients if it were simulated.</summary>
         private bool DoesSomething( ScriptFunction f )
         {
             var tokens = f.Owner.Tokens;
@@ -1283,12 +1283,12 @@ namespace NetCheck
             return false;
         }
 
-        // Moves the camera or draws the screen. A listen host does that for its own player only
+        // Camera and canvas functions. Listen servers only run these for the local player
         private static bool IsView( ScriptFunction f ) =>
             ViewWords.Any( w => f.Name.IndexOf( w, StringComparison.OrdinalIgnoreCase ) >= 0 );
         private static readonly string[] ViewWords = { "camera", "calcview", "calcbehindview", "calcfirstperson", "render", "draw", "hud", "canvas" };
 
-        /// <summary>What stands in the way of a new line in the replication block.</summary>
+        /// <summary>Returns the reason why we can't add this to the replication block.</summary>
         private string AlsoNeeds( ScriptClass c, bool isLate )
         {
             if( Chain( c ).SelectMany( x => x.Functions ).Any( SwitchesOff ) ) return $" That's not enough by itself, {Display( c )} sets its own RemoteRole to ROLE_None.";
@@ -1305,7 +1305,7 @@ namespace NetCheck
             return false;
         }
 
-        /// <summary>Often the clients were meant to fill it in themselves.</summary>
+        /// <summary>Checks if clients were probably meant to set this themselves.</summary>
         private string LostSimulated( ScriptFunction f, bool canSend = true )
         {
             if( f.IsStateCode || f.IsSimulated || f.IsStatic || DirectionOf( f ) != Direction.None || !IsNetworked( f.Owner ) || IsAutonomous( f.Owner ) ) return null;
@@ -1319,7 +1319,7 @@ namespace NetCheck
                 ? $"Put simulated in front of {f.Name} in {Display( f.Owner )} and clients set this themselves.{(canSend ? " If only the server can know the value, send it with a replication block." : "")}" : null;
         }
 
-        /// <summary>AccuracyScale = WRep.AccuracyScale, and WRep is replicated.</summary>
+        /// <summary>Checks for copies of replicated variables, e.g. AccuracyScale = WRep.AccuracyScale.</summary>
         private bool IsFromServer( Access a )
         {
             var tokens = a.In.Owner.Tokens;
@@ -1332,7 +1332,7 @@ namespace NetCheck
             return false;
         }
 
-        /// <summary>if( Trail != None ) Trail.Destroy(); is fine if there never was one.</summary>
+        /// <summary>Checks for harmless cleanup code, e.g. if( Trail != None ) Trail.Destroy();</summary>
         private static bool IsCleanup( Access a )
         {
             var t = a.In.Owner.Tokens;
@@ -1347,11 +1347,11 @@ namespace NetCheck
             return i + 1 < t.Length && t[i].Is( "." ) && (t[i + 1].Is( "destroy" ) || t[i + 1].Is( "kill" ) || t[i + 1].Is( "btearoff" ));
         }
 
-        /// <summary>The player sends their own setting to the server, that's the other way round.</summary>
+        /// <summary>Checks if the client sends this setting to the server.</summary>
         private bool IsSetting( ScriptVar v ) =>
             (v.Flags.Contains( "config" ) || v.Flags.Contains( "globalconfig" )) && _Writes.TryGetValue( v, out var writes ) && writes.Any( a => !a.In.IsStateCode && DirectionOf( a.In ) == Direction.ToServer );
 
-        /// <summary>A flag that goes on and off again within one call has nothing to tell the others.</summary>
+        /// <summary>Checks for flags that get set and reset within a single call. These don't need replication.</summary>
         private bool IsSwitch( ScriptVar v )
         {
             if( v.Type != "bool" || !_Writes.TryGetValue( v, out var writes ) ) return false;
@@ -1360,7 +1360,7 @@ namespace NetCheck
                 var tokens = g.Key.Owner.Tokens;
                 int first = g.Min( a => a.Token ), last = g.Max( a => a.Token );
                 if( first == last || !tokens[first + 2].Is( "true" ) || !tokens[last + 2].Is( "false" ) ) return false;
-                // if( X ) bOn = true; else bOn = false; isn't one
+                // if( X ) bOn = true; else bOn = false; does not count
                 for( int i = first, depth = 0; i < last; ++i )
                 {
                     if( tokens[i].Is( "{" ) ) ++depth;
@@ -1370,7 +1370,7 @@ namespace NetCheck
             return true;
         }
 
-        /// <summary>Who gets to every line that uses a variable or calls a function, for --explain.</summary>
+        /// <summary>Lists every line that uses a variable or calls a function, and the sides that can reach it. Used by --explain.</summary>
         public IEnumerable<string> Explain( string className, string name )
         {
             string Who( Sides s ) => s == Sides.Nowhere ? "nobody" : s == Sides.Both ? "everybody" : string.Join( ", ", new[]
@@ -1403,7 +1403,7 @@ namespace NetCheck
                 var v = group.Key;
                 if( !report.Contains( v.Owner ) ) continue;
                 if( IsSwitch( v ) || IsSetting( v ) || IsEngineVar( v ) || !IsNetworked( v.Owner ) || v.Flags.Contains( "native" ) || v.Flags.Contains( "localized" ) || v.Flags.Contains( "input" ) ) continue;
-                // Clients don't have what's in it, so sending it wouldn't help
+                // The variable refers to something that only exists on the server, so replicating it wouldn't help
                 if( Find( v.Type ) is { } type && _Exists.TryGetValue( type, out var exists ) && (exists & Sides.Client) == 0 ) continue;
                 string name = v.Name.ToLowerInvariant();
                 var replicated = FindReplicated( v.Owner, name );
@@ -1421,7 +1421,7 @@ namespace NetCheck
                         if( (side & Sides.Client) != 0 ) clientWrite = clientWrite ?? a;
                         if( (side & Sides.Client) != 0 && IsFromServer( a ) ) comesAlong = true;
                         writers |= side & Sides.Client;
-                        // Both sides often fill something in at the start, what counts then is who changes it later
+                        // Both sides often initialize the variable. Only look at the code that changes it later on
                         if( !IsLate( a ) ) continue;
                         if( IsServer( side ) ) laterWrite = laterWrite ?? a;
                         if( (side & Sides.Client) != 0 ) clientLater = clientLater ?? a;
@@ -1434,21 +1434,21 @@ namespace NetCheck
                     }
                 }
 
-                // The server sends it in something else and the client takes it back out
+                // The server replicates it as part of another variable and the client unpacks it
                 if( comesAlong ) continue;
 
                 bool onlyAtStart = clientWrite != null && clientLater == null && laterWrite != null;
                 if( onlyAtStart ) serverWrite = laterWrite;
-                // The clients that use it but never set it themselves
+                // Clients that read the variable but never set it
                 var missing = readers & ~(onlyAtStart ? Sides.Nowhere : writers) & Audience( v.Owner );
-                // Only the pawns and their guns split up like that, a menu that reads a ReplicationInfo is always about its own player
+                // Only pawns and weapons can differ per client. Menus always read the ReplicationInfo of the local player
                 bool forOthers = !onlyAtStart && writers != Sides.Nowhere;
                 if( forOthers && !IsA( v.Owner, "pawn", "inventoryattachment" ) ) missing = Sides.Nowhere;
                 var clientRead = group.Where( x => x.IsRead && !IsCleanup( x ) && (ReadAt( x ) & missing) != 0 && (!forOthers || !x.IsForeign) )
                     .OrderBy( x => ReadAt( x ).HasFlag( Sides.Dedicated ) || IsUnused( x.In ) ).FirstOrDefault();
                 if( serverWrite != null && clientRead != null && replicated == null )
                 {
-                    // The C++ code may set it on both sides
+                    // Native code might set it on both sides
                     var sure = !onlyAtStart && !v.Owner.IsNative && !IsUnused( v.Owner ) && !ReadAt( clientRead ).HasFlag( Sides.Dedicated ) && !IsDebug( clientRead.In ) && !IsUnused( clientRead.In ) && !IsOffline( clientRead.In.Owner );
                     string who = forOthers ? "the clients of the other players" : "clients";
                     string see = onlyAtStart ? "Online players only see what it was at the start"
@@ -1476,25 +1476,25 @@ namespace NetCheck
             }
         }
 
-        /// <summary>Empty, and in the classes below it too.</summary>
+        /// <summary>Checks if the function is empty in this class and all subclasses.</summary>
         private bool IsStub( ScriptFunction f ) =>
             f.IsEmpty && !_Family[f.Owner].Any( c => c != f.Owner && c.Functions.Any( x => !x.IsEmpty && x.Name.Equals( f.Name, StringComparison.OrdinalIgnoreCase ) ) );
 
-        /// <summary>Functions in a state are looked up while the game runs, one of those may do it.</summary>
+        /// <summary>State functions are resolved at runtime, so any of those could be the target.</summary>
         private bool HasStateVersion( Call call, Sides side ) =>
             _Named[call.Name].Any( x => x.State != null && Related( x.Owner, call.On ?? call.In.Owner ) && (CanRun( x ) & side) != 0 );
 
-        /// <summary>Actor.TakeDamage doesn't run on clients, but the one of a Pawn does.</summary>
+        /// <summary>Actor.TakeDamage doesn't run on clients, but Pawn.TakeDamage does.</summary>
         private bool HasClientVersion( ScriptFunction f ) =>
             _Family[f.Owner].Any( c => c != f.Owner && FindFunction( c, f.Name ) is { } x && x.Owner == c && (CanRun( x ) & Sides.Client) != 0 );
 
-        /// <summary>It may well be one that this client spawned itself, and those run everything.</summary>
+        /// <summary>Checks if the client might have spawned this actor itself. In that case, it can run all functions.</summary>
         private bool ClientsMake( ScriptClass c ) => c != null && c.Name != "actor" && _Family[c].Append( c ).Any( x => _SpawnsOf[x].Any( s => (SideAt( s.In, s.Token ) & Sides.Client) != 0 ) );
 
         private static int Pos( Access a ) => a.In.Owner.Tokens[a.Token].Pos;
         private static string Place( Access a ) => $"{Display( a.In.Owner )}.{a.In.Title}, line {a.In.Owner.LineOf( Pos( a ) )}";
 
-        /// <summary>ServerThis() and ClientThat() that somebody forgot to put in a replication block.</summary>
+        /// <summary>Finds ServerX() and ClientX() functions without a replication statement.</summary>
         private void CheckNames( ScriptClass c, List<Finding> findings )
         {
             if( !IsA( c, Owned ) && !HasOwner( c ) || !IsNetworked( c ) ) return;
@@ -1506,9 +1506,9 @@ namespace NetCheck
                 if( !toServer && !toClient || IsEngineEvent( f ) || FindFunction( ParentOf( c ), f.Name ) != null ) continue;
                 var from = toServer ? Sides.Client : Sides.Server;
                 var call = _CallsOf[f].Where( x => (SideAt( x ) & from) != 0 && (toClient || !SideAt( x ).HasFlag( Sides.Dedicated )) ).OrderBy( x => SideAt( x ).HasFlag( Sides.Dedicated ) == toClient ? 0 : 1 ).FirstOrDefault();
-                // The server gets there too, so it does it by itself
+                // The server also reaches this code, so there's no need to replicate the call
                 if( call == null ) continue;
-                // Clients call it themselves, so it's just the name
+                // Clients call it locally, so this is just a misleading name
                 if( toClient && _CallsOf[f].Any( x => (SideAt( x ) & Sides.Client) != 0 ) ) continue;
                 var finding = Report( findings, "not-in-block", toServer && (SideAt( call ) & ~from) == 0 ? Severity.Warning : Severity.Hint, c, f.Pos, f.Name.Length,
                     $"{f.Name} sounds like it runs on the {(toServer ? "server" : "player's own game")}, but it {(IsUnreal3 ? $"doesn't say {(toServer ? "server" : "client")} in front of function" : "isn't in a replication block")}. {(toServer && CanRun( f ) == Sides.Server ? "Clients that call it get nothing" : SideAt( call ) == Sides.Host ? "Only a player who hosts the game gets there, online players never run it" : "It runs wherever it's called")}.",
@@ -1542,7 +1542,7 @@ namespace NetCheck
                 else if( call.UsesResult && target.ReturnType != null
                     && (direction == Direction.ToServer && IsClient( side ) || direction == Direction.ToClient && IsServer( side )) )
                 {
-                    // With bNetDirty or the like in the condition it runs here as long as that's not true
+                    // Conditions with bNetDirty (or similar) can be false, in which case the function runs locally
                     var condition = FindReplicated( target.Owner, target.Name.ToLowerInvariant() )?.Condition;
                     bool always = condition == null || condition.Count <= 2;
                     Report( findings, "no-return-value", always ? Severity.Warning : Severity.Hint, c, token.Pos, token.Length,
@@ -1560,9 +1560,9 @@ namespace NetCheck
                         if( !c.Tokens[i].Is( "level" ) && !c.Tokens[i].Is( "worldinfo" ) || !c.Tokens[i + 1].Is( "." ) || !c.Tokens[i + 2].Is( "game" ) ) continue;
                         // Level.Game.X or DeathMatch(Level.Game).X
                         if( !c.Tokens[i + 3].Is( "." ) && !(c.Tokens[i + 3].Is( ")" ) && c.Tokens[i + 4].Is( "." )) ) continue;
-                        // Level.Game.Class.Default works from None too, but still gives an Accessed None
+                        // Level.Game.Class.Default works with None too, but it still logs an Accessed None
                         if( !IsClient( SideAt( f, i ) ) || f.Flags.Contains( "exec" ) && IsA( c, "cheatmanager" ) ) continue;
-                        // The ladder and profile menus only open in single player
+                        // Ladder and profile menus are only available in single player
                         if( IsA( c, "guicomponent", "guicontroller" ) && SinglePlayer.Any( c.Name.Contains ) ) continue;
                         Report( findings, "no-game-on-clients", IsA( c, "guicomponent", "guicontroller" ) || IsOffline( c ) ? Severity.Hint : Severity.Warning, c, c.Tokens[i + 2].Pos, 4,
                             $"Only the server has {c.Source.Substring( c.Tokens[i].Pos, c.Tokens[i].Length )}.Game. It's None for online players, so this gives an Accessed None.",
@@ -1592,9 +1592,9 @@ namespace NetCheck
             {
                 if( !report.Contains( f.Owner ) || !IsServer( SideAt( f, token ) ) || !IsA( spawned, Effects ) || IsNetworked( spawned ) ) continue;
                 if( Default( spawned, "remoterole" ) == null ) continue;
-                // An emitter with nothing in it only does the damage
+                // Emitters without sub-emitters only deal damage
                 if( IsA( spawned, "emitter" ) && !Chain( spawned ).Any( x => x.Defaults.Keys.Any( k => k.StartsWith( "emitters" ) || k == "ambientsound" ) ) ) continue;
-                // Often the listen host has a line of its own and the clients do it in PostNetReceive
+                // The listen server often has its own code path, while clients use PostNetReceive
                 if( _SpawnsOf[spawned].Any( s => Related( s.In.Owner, f.Owner ) && (SideAt( s.In, s.Token ) & Sides.Client) != 0 ) ) continue;
                 if( SetsRole( f, token ) ) continue;
                 var t = f.Owner.Tokens[token];

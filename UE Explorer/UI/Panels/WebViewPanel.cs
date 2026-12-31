@@ -24,7 +24,7 @@ namespace UEExplorer.UI.Panels
             }
             catch (Exception exception)
             {
-                // Not every PC has WebView2, and the program works without the homepage.
+                // WebView2 might not be installed. We only need it for the homepage
                 Console.WriteLine("Couldn't show the homepage: " + exception.Message);
             }
         }

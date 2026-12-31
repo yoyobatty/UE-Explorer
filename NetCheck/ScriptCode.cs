@@ -8,7 +8,7 @@ using System.Text;
 
 namespace NetCheck
 {
-    /// <summary>Just enough of a .u file to read its functions. UE Explorer has a whole library for this, but netcheck.exe has to stay one small file.</summary>
+    /// <summary>Minimal .u reader. This only loads what we need to read functions, so that netcheck.exe doesn't depend on UELib.</summary>
     public sealed class PackageFile
     {
         public sealed class Export
@@ -34,7 +34,7 @@ namespace NetCheck
             Data = File.ReadAllBytes( path );
             var r = new ByteReader( Data, 0 );
             uint tag = (uint)r.Int();
-            // Red Orchestra and Killing Floor have C2 at the end
+            // Red Orchestra and Killing Floor use 0x9E2A83C2
             if( tag != 0x9E2A83C1 && tag != 0x9E2A83C2 ) throw new InvalidDataException( $"{path} isn't an Unreal package." );
             int version = r.Int();
             Version = version & 0xFFFF;
@@ -105,7 +105,7 @@ namespace NetCheck
             }
         }
 
-        /// <summary>The source that the package was made from. UCC puts it in there, unless somebody took it out.</summary>
+        /// <summary>Returns the source UCC embedded in the package, unless it was stripped.</summary>
         public string SourceOf( string className )
         {
             var e = Find( className );
@@ -155,7 +155,7 @@ namespace NetCheck
         }
     }
 
-    /// <summary>One step of the compiled code, with where it starts and ends in memory. Those are the numbers that the log prints.</summary>
+    /// <summary>A single bytecode expression with its start and end offset in memory. The log uses the same offsets.</summary>
     public sealed class CodeToken
     {
         public int Op, From, To, Value, Extra;
@@ -169,7 +169,7 @@ namespace NetCheck
         }
     }
 
-    /// <summary>The compiled code of a function, state or class</summary>
+    /// <summary>Bytecode of a function, state or class</summary>
     public sealed class CompiledCode
     {
         public const int Local = 0x00, Instance = 0x01, Default = 0x02, Return = 0x04, Switch = 0x05, Jump = 0x06, JumpIfNot = 0x07, Stop = 0x08, Assert = 0x09, Case = 0x0A,
@@ -221,7 +221,7 @@ namespace NetCheck
 
         public IEnumerable<CodeToken> Tokens => Statements.SelectMany( s => s.All() );
 
-        // On the disk names and objects are as short as they can be, in memory they take 4 bytes. The 64-bit builds count 4 too.
+        // Names and objects are stored as compact indices on disk, but take up 4 bytes in memory. This is also the case for 64-bit builds.
         private int Byte() { _Memory += 1; return _R.Byte(); }
         private int Word() { _Memory += 2; return _R.Word(); }
         private int Int() { _Memory += 4; return _R.Int(); }
@@ -234,7 +234,7 @@ namespace NetCheck
         private void Arguments( CodeToken t )
         {
             for( var kid = Next(); kid.Op != EndParms; kid = Next() ) t.Kids.Add( kid );
-            // Calls can have debug info behind them, from ucc make -debug
+            // ucc make -debug adds debug info after function calls
             if( _Memory < Size && Package.Data[_R.Pos] == DebugInfo && BitConverter.ToInt32( Package.Data, _R.Pos + 1 ) == 100 ) Next();
         }
 
@@ -288,10 +288,10 @@ namespace NetCheck
         public static string Short( float f ) => f.ToString( "G6", CultureInfo.InvariantCulture ).ToLowerInvariant();
     }
 
-    /// <summary>Writes compiled code back as UnrealScript, close enough to find it in the source and to show it</summary>
+    /// <summary>Decompiles bytecode to UnrealScript. We only need this to search for expressions and to display them</summary>
     public sealed class CodeWriter
     {
-        // The source may or may not have brackets around an operator, so these two can be left out when looking for it
+        // The source might have extra brackets around operators, so we have to be able to skip these
         public const char Open = '\x01', Close = '\x02';
         private readonly CompiledCode _Code;
         private readonly Func<int, (string Name, uint Flags)> _Native;
@@ -307,7 +307,7 @@ namespace NetCheck
 
         private string Arguments( CodeToken t ) => string.Join( ", ", t.Kids.Select( Bare ) );
 
-        /// <summary>Without the brackets around the whole thing</summary>
+        /// <summary>Strips the outer brackets</summary>
         public string Bare( CodeToken t )
         {
             string s = Write( t );
@@ -329,7 +329,7 @@ namespace NetCheck
             {
                 case CompiledCode.Local: case CompiledCode.Instance: case CompiledCode.NativeParm: return p.NameOf( t.Value );
                 case CompiledCode.Default: return "default." + p.NameOf( t.Value );
-                // An explicit cast looks the same as one that the compiler added
+                // We can't distinguish explicit casts from implicit ones
                 case CompiledCode.BoolVariable: case CompiledCode.Cast: case CompiledCode.EatString: case CompiledCode.Skip: return Kid( 0 );
                 case CompiledCode.Context: return $"{Kid( 0 )}.{Kid( 1 )}";
                 case CompiledCode.ClassContext: return $"{Kid( 0 )}.{(Kid( 1 ).StartsWith( "default." ) ? "" : "static.")}{Kid( 1 )}";

@@ -16,7 +16,7 @@ namespace UEExplorer.UI.Themes
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            // Some of the items have their own text color, all of them are too dark.
+            // Override the custom text colors because they are too dark
             e.TextColor = e.Item.Enabled ? Theme.DarkText : Color.FromArgb(110, 110, 110);
             base.OnRenderItemText(e);
         }
@@ -39,7 +39,7 @@ namespace UEExplorer.UI.Themes
         }
 
         /// <summary>
-        /// Black icons can't be seen on a dark tool bar, so those are inverted.
+        /// Inverts black icons so they are visible on dark toolbars.
         /// </summary>
         private static Image GetVisibleIcon(Image image)
         {

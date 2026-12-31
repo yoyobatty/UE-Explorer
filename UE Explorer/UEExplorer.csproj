@@ -60,7 +60,7 @@
     <RepositoryUrl>https://github.com/yoyobatty/UE-Explorer</RepositoryUrl>
     <PackageProjectUrl>https://eliotvu.com/portfolio/view/21/ue-explorer</PackageProjectUrl>
     <Product>$(Title)</Product>
-    <!-- The settings folder is named after the version, a commit hash in it would give every build new settings. -->
+    <!-- The version is part of the settings path. Don't add the commit hash to it, otherwise every build starts with default settings. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyName>$(MSBuildProjectName)</AssemblyName>
     <NeutralLanguage>en</NeutralLanguage>
@@ -224,7 +224,7 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
-    <!-- The network checker is also a command line program of its own. -->
+    <!-- The network checker is also built as a separate command line tool. -->
     <Compile Include="..\NetCheck\*.cs" Exclude="..\NetCheck\Program.cs" Link="NetCheck\%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

@@ -1,5 +1,5 @@
 #nullable disable
-// netcheck: finds UnrealScript that works offline but not online. See the README next to this.
+// netcheck: UnrealScript replication checker. See README.md.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -32,7 +32,7 @@ A file is checked together with the rest of its package.";
             string stdin = null, log = null;
             var packages = new List<string>();
             var explain = new List<string>();
-            // For tests: --replace FILE OTHER reads OTHER in place of FILE
+            // Used by the tests: --replace FILE OTHER reads OTHER instead of FILE
             var replace = new List<(string Path, string Other)>();
             for( int i = 0; i < args.Length; ++i )
             {
@@ -62,7 +62,7 @@ A file is checked together with the rest of its package.";
             }
             catch( Exception e )
             {
-                // The full story only when it's not about a file, that one is a bug in here
+                // Print the full call stack, unless this is an I/O error
                 Console.Error.WriteLine( e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException ? e.Message : e.ToString() );
                 return 2;
             }

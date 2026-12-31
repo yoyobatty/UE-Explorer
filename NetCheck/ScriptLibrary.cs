@@ -7,7 +7,7 @@ using System.Text;
 
 namespace NetCheck
 {
-    /// <summary>Finds and reads .uc files. A class is only read when something asks for it.</summary>
+    /// <summary>Finds and parses .uc files. Classes are parsed on demand.</summary>
     public class ScriptLibrary
     {
         private readonly Dictionary<string, string> _Files = new Dictionary<string, string>();
@@ -15,10 +15,10 @@ namespace NetCheck
         private readonly Dictionary<string, string> _Texts = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
         private readonly HashSet<string> _Roots = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 
-        /// <summary>Uses this text instead of what's on the disk.</summary>
+        /// <summary>Use this text instead of the file contents.</summary>
         public void Replace( string path, string text ) => _Texts[Path.GetFullPath( path )] = text;
 
-        /// <param name="package">Null if it can be in any of them.</param>
+        /// <param name="package">Null to search all packages.</param>
         public ScriptClass Find( string package, string name ) => _Files.TryGetValue( package == null ? name : package + "." + name, out string path ) ? Read( path ) : null;
 
         private ScriptClass Read( string path )
@@ -33,7 +33,7 @@ namespace NetCheck
             return _Read[path] = new ScriptClass( text, path, PackageOf( path ) );
         }
 
-        // Editors show an umlaut in a UTF-8 file as one letter, and then the columns have to count it as one too
+        // Decode UTF-8 properly so the column numbers match those of the editor
         private static string Decode( byte[] bytes )
         {
             try
@@ -100,7 +100,7 @@ namespace NetCheck
                 AddFolder( folder );
             }
             foreach( string folder in bases ) AddFolder( folder );
-            // The parents are often in the packages next to this one, and for a mod folder one level up from there
+            // Parent classes are usually in one of the sibling folders, or one level up for mods
             foreach( string path in wanted.ToList() )
             {
                 string root = Path.GetDirectoryName( Path.GetDirectoryName( Path.GetDirectoryName( path ) ) );

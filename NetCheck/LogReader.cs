@@ -8,29 +8,29 @@ using System.Text.RegularExpressions;
 
 namespace NetCheck
 {
-    /// <summary>One place in the code that the log warns about</summary>
+    /// <summary>A single code location the log warns about</summary>
     public sealed class LogWarning
     {
         public string Function, Example, Kind;
         public int Offset, Count;
         public readonly Dictionary<string, int> Objects = new Dictionary<string, int>();
 
-        /// <summary>Why there's no line, or empty</summary>
+        /// <summary>Reason why we could not find the line, or empty</summary>
         public string Problem = "";
-        /// <summary>What's wrong in plain words</summary>
+        /// <summary>Description of the warning</summary>
         public string Text = "";
-        /// <summary>The .uc file. Empty when it's not on this PC or that line is gone from it, then the line belongs to the text in the package.</summary>
+        /// <summary>Path of the .uc file. Empty if we don't have the file or if the line is no longer in there. In that case, Line refers to the source inside the package.</summary>
         public string File = "";
         public string Package = "", Class = "", SourceLine = "", Statement = "";
         public int Line;
-        /// <summary>Lines that it could be as well</summary>
+        /// <summary>Other lines that match</summary>
         public List<int> Others = new List<int>();
     }
 
     /// <summary>
-    /// Finds the source line of the warnings in a game's log. The log only has a function and how far into its compiled code the game was:
+    /// Finds the source line for each script warning in a game log. The log only contains the function name and the bytecode offset:
     /// ScriptWarning: xPawn DM-Rankin.xPawn0 (Function XGame.xPawn.Tick:01A4) Accessed None 'Weapon'
-    /// Tools/ScriptWhere in the UT2004 repo does the same in Python, the tests compare the two.
+    /// Tools/ScriptWhere in the UT2004 repo does the same in Python. The tests compare both.
     /// </summary>
     public sealed class LogReader
     {
@@ -50,7 +50,7 @@ namespace NetCheck
 
         public static List<string> ReadLines( string path )
         {
-            // The game may still be writing it
+            // The game might still be writing to this file
             using( var stream = new FileStream( path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete ) )
             using( var reader = new StreamReader( stream, Latin1, true ) )
             {
@@ -58,7 +58,7 @@ namespace NetCheck
             }
         }
 
-        /// <summary>The System folders that the game with this log used: the ones the log names, and those around the log itself</summary>
+        /// <summary>Returns the System folders used by the game that wrote this log</summary>
         public static List<string> FoldersOf( string log, List<string> lines )
         {
             var folders = new List<string>();
@@ -78,7 +78,7 @@ namespace NetCheck
                 if( game != null ) folders.Add( Path.Combine( game, "System" ) );
             }
             folders = folders.Where( Directory.Exists ).ToList();
-            // With -mod=KFMod254 the mod's own packages win
+            // Packages in the mod folder take precedence when running with -mod=
             foreach( string line in lines.Take( 200 ) )
             {
                 var m = Regex.Match( line, @"Ini:\s*(\.\.[\\/][^\s\\/]+[\\/]System)[\\/]", RegexOptions.IgnoreCase );
@@ -96,7 +96,7 @@ namespace NetCheck
                 var m = Warning.Match( line );
                 if( !m.Success ) continue;
                 string message = m.Groups[6].Value.Trim();
-                // ZombieSiren45 and ZombieSiren49 have the same problem
+                // Merge warnings from different instances of the same class
                 string actor = m.Groups[1].Value.Split( '#' )[0];
                 if( message.StartsWith( actor + " " ) ) message = message.Substring( actor.Length + 1 );
                 string key = $"{m.Groups[4].Value}:{m.Groups[5].Value} {Regex.Replace( message, @"\(-?\d+/\d+\)", "" )}";
@@ -110,7 +110,7 @@ namespace NetCheck
             return order.OrderByDescending( w => w.Count ).ToList();
         }
 
-        /// <summary>Things without a place in the code, like a texture that's missing or why the game closed</summary>
+        /// <summary>Collects log lines without a code location, e.g. missing files and critical errors</summary>
         public static List<(string Text, int Count)> Others( List<string> lines )
         {
             var found = new Dictionary<string, (string First, int Count)>();
@@ -119,11 +119,11 @@ namespace NetCheck
             {
                 var m = Regex.Match( line, @"^(?:Warning: Failed to load (?<what>.+?): (?<why>.+)|Critical: (?!Windows GetLastError|appError)(?<why>.+))$" );
                 if( !m.Success || Warning.IsMatch( line ) ) continue;
-                // One missing file makes everything fail that needs it, and each of those gets a line
+                // A missing file also triggers errors for everything that depends on it
                 string why = m.Groups["why"].Value.Trim(), what = m.Groups["what"].Value.Trim( '\'', ' ' );
                 if( why.Length == 0 ) continue;
                 if( !found.TryGetValue( why, out var entry ) ) { order.Add( why ); entry = (what, 0); }
-                // "Failed to load 'HEVSuit': Can't find file for package 'HEVSuit'" only says it twice
+                // Drop the duplicated package name in "Failed to load 'HEVSuit': Can't find file for package 'HEVSuit'"
                 if( entry.First.Length == 0 || why.IndexOf( entry.First, StringComparison.OrdinalIgnoreCase ) >= 0 ) entry.First = what;
                 found[why] = (entry.First, entry.Count + 1);
             }
@@ -169,7 +169,7 @@ namespace NetCheck
             return _Natives.TryGetValue( number, out var native ) ? native : ("native" + number, 0);
         }
 
-        /// <summary>The source that's in the package</summary>
+        /// <summary>Returns the source embedded in the package</summary>
         public string SourceOf( string package, string className )
         {
             string key = package + "." + className;
@@ -186,7 +186,7 @@ namespace NetCheck
             {
                 string path = Path.Combine( root, package, "Classes", className + ".uc" );
                 if( File.Exists( path ) ) return Path.GetFullPath( path );
-                // The folder can be the package itself too
+                // The folder might be the package folder itself
                 path = Path.Combine( root, "Classes", className + ".uc" );
                 if( Path.GetFileName( root.TrimEnd( '\\', '/' ) ).Equals( package, StringComparison.OrdinalIgnoreCase ) && File.Exists( path ) ) return Path.GetFullPath( path );
             }
@@ -220,7 +220,7 @@ namespace NetCheck
 
             string text = SourceOf( parts[0], parts[1] ), file = FileOf( parts[0], parts[1] );
             string disk = file == null ? null : File.ReadAllText( file, Latin1 );
-            // Without its own text all there is to go on is the file, and that has to be the one it was made from
+            // There is no source in the package, so we can only use the file if the package was built from it
             text ??= disk;
             if( text == null ) { w.Problem = $"{parts[0]}.u has no source in it, and there's no {parts[1]}.uc on this PC."; return; }
             if( !FindLine( text, code, hit, out int line, out var others ) ) { w.Problem = otherBuild; return; }
@@ -237,7 +237,7 @@ namespace NetCheck
             w.Others = others.Select( o => SameLine( lines, now, o ) ).Where( o => o != 0 && o != moved ).Distinct().ToList();
         }
 
-        /// <summary>Where a line of the built text is in the file now, or 0. When it's in there more than once, the lines around it decide.</summary>
+        /// <summary>Returns the current line number of a line in the compiled source, or 0. Uses the surrounding lines if there are multiple matches.</summary>
         private static int SameLine( string[] built, string[] now, int line )
         {
             string wanted = built[line - 1].Trim();
@@ -279,7 +279,7 @@ namespace NetCheck
         private static bool IsContext( CodeToken t ) => t.Op == CompiledCode.Context || t.Op == CompiledCode.ClassContext;
         private static bool IsElement( CodeToken t ) => t.Op == CompiledCode.ArrayElement || t.Op == CompiledCode.DynArrayElement;
 
-        /// <summary>What the log calls the thing that was None. It's the last variable that got read, so null for a call and empty when it can't have been None at all.</summary>
+        /// <summary>Returns the name the log uses for the None reference, i.e. the last variable that was read. Null for function calls. Empty if this cannot be None.</summary>
         private static string LastRead( PackageFile p, CodeToken t )
         {
             switch( t.Op )
@@ -315,7 +315,7 @@ namespace NetCheck
             }
             else
             {
-                // A None or an array has to be exactly there. For others it's the smallest piece of code around that place.
+                // None references and arrays need an exact match. For anything else, we use the smallest expression around the offset.
                 if( kind != "other" ) return null;
                 foreach( var s in code.Statements )
                 {
@@ -334,7 +334,7 @@ namespace NetCheck
             var same = code.Tokens.Where( t => (kind == "none" ? IsContext( t ) : t.Op == found.Op) && KeyOf( t, marked ) == hit.Key ).OrderBy( t => kind == "none" ? t.Kids[0].To : t.From ).ToList();
             hit.Nth = Math.Max( 0, same.IndexOf( found ) );
             hit.Count = same.Count;
-            // A class that's "within" another one uses its variables without writing Outer
+            // Classes declared "within" another class can access the outer's variables directly
             if( kind == "none" && hit.Key.Equals( "Outer", StringComparison.OrdinalIgnoreCase ) )
             {
                 hit.OtherKey = marked.Write( found.Kids[1] );
@@ -352,7 +352,7 @@ namespace NetCheck
             return hit;
         }
 
-        /// <summary>The same text without comments and strings. Everything stays where it was.</summary>
+        /// <summary>Blanks comments and strings. Offsets do not change.</summary>
         private static string Clean( string text )
         {
             var s = new StringBuilder( text );
@@ -390,7 +390,7 @@ namespace NetCheck
             return text.Length;
         }
 
-        /// <summary>The i++ part of every for loop. UCC puts it behind the body, so that's where it counts.</summary>
+        /// <summary>Finds the increment part of each for loop. UCC emits it after the loop body.</summary>
         private static List<(int From, int To, int BodyEnd)> StepsIn( string text, int from, int to )
         {
             var steps = new List<(int, int, int)>();
@@ -413,7 +413,7 @@ namespace NetCheck
             return steps;
         }
 
-        /// <summary>Finds written code in the source with any spaces, any case, any string and brackets anywhere, the compiled code doesn't keep those</summary>
+        /// <summary>Searches the source for decompiled code. Ignores whitespace, case, string contents and brackets because the bytecode does not preserve those.</summary>
         private static string PatternOf( string code )
         {
             var parts = new List<string>();
@@ -447,7 +447,7 @@ namespace NetCheck
                 {
                     int pos = from + m.Index, before = pos - 1;
                     while( before >= from && char.IsWhiteSpace( clean[before] ) ) --before;
-                    // In A.B.C, B on its own is something else
+                    // B in A.B.C is not a match for a standalone B
                     if( before >= from && clean[before] == '.' ) continue;
                     double order = pos;
                     foreach( var step in steps ) if( step.From <= pos && pos < step.To ) order = step.BodyEnd - 0.5;

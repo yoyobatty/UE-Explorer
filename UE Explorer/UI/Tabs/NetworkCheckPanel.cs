@@ -8,7 +8,7 @@ using NetCheck;
 namespace UEExplorer.UI.Tabs
 {
     /// <summary>
-    /// The list with what the network checker found, and what the selected one is about.
+    /// Displays the findings of the network checker and the details of the selected one.
     /// </summary>
     internal sealed class NetworkCheckPanel : UserControl
     {
@@ -19,7 +19,7 @@ namespace UEExplorer.UI.Tabs
         private readonly TextBox _Details = new() { Name = "NetworkDetails", Dock = DockStyle.Bottom, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical };
         private readonly CheckBox _ShowHints = new() { Name = "ShowHints", Dock = DockStyle.Top, AutoSize = true, Checked = true, Padding = new Padding( 4, 0, 0, 0 ) };
 
-        /// <summary>Someone picked a line to look at.</summary>
+        /// <summary>Raised when the user selects a location.</summary>
         public event Action<TreeNode, ScriptClass, int, int>? Picked;
 
         public NetworkCheckPanel( List<Finding> findings, string summary, ICollection<string> skipped )
@@ -38,7 +38,7 @@ namespace UEExplorer.UI.Tabs
             };
             _Details.Text = summary;
             _Tree.AfterSelect += OnSelected;
-            // The last one gets its place first.
+            // Controls get docked in reverse order
             Controls.Add( _Tree );
             Controls.Add( _ShowHints );
             Controls.Add( new Splitter { Dock = DockStyle.Bottom, Height = 5 } );
@@ -46,7 +46,7 @@ namespace UEExplorer.UI.Tabs
             Fill();
         }
 
-        /// <summary>Opens the results of one class.</summary>
+        /// <summary>Shows the findings for a single class.</summary>
         public void SelectClass( string name )
         {
             var node = _Tree.Nodes.Cast<TreeNode>().FirstOrDefault( n => n.Name.Equals( name, StringComparison.OrdinalIgnoreCase ) );
@@ -89,7 +89,7 @@ namespace UEExplorer.UI.Tabs
             _Tree.EndUpdate();
         }
 
-        // The decompiled classes have their real name in the path, the parsed one is in lower case.
+        // Use the class name in the path because the parsed name is in lower case
         private static string GetTitle( ScriptClass script ) => script.Path;
 
         private static string GetMark( Severity severity ) => severity switch

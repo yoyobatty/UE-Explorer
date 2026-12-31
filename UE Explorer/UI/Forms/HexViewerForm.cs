@@ -13,7 +13,7 @@ namespace UEExplorer.UI.Forms
     {
         private readonly string _PackagePath;
 
-        /// Where the changes to a compressed package go.
+        /// Destination path for modified compressed packages.
         private string? _UnpackedPath;
 
         private string _FilePath => _UnpackedPath ?? _PackagePath;
@@ -61,13 +61,13 @@ namespace UEExplorer.UI.Forms
 
                 SizeLabel.Text = $@"0x{newTarget.GetBufferSize():X}";
 
-                // The bytes of encrypted and big endian packages aren't the ones in the file.
+                // The data of encrypted and big endian packages does not match the file contents
                 var stream = newTarget.GetBuffer() as UPackageStream;
                 bool canEdit = newTarget is not UnrealPackage && stream is { Decoder: null, BigEndianCode: false };
                 ImportBinaryItem.Enabled = canEdit;
                 HexPanel.CanEdit = canEdit;
 
-                // Other programs can't find the object in a compressed file.
+                // External tools can't use these offsets if the package is compressed
                 openInToolStripMenuItem.Enabled = stream?.IsDecompressed != true;
             };
 
@@ -281,7 +281,7 @@ namespace UEExplorer.UI.Forms
             var owner = (ProgramForm)Owner;
             string path = _FilePath;
 
-            // Asks what to do with the changes first.
+            // Prompt for unsaved changes first
             Close();
             if (!IsDisposed)
             {
@@ -298,7 +298,7 @@ namespace UEExplorer.UI.Forms
         }
 
         /// <summary>
-        /// A compressed package can't be changed in place, so ask where the unpacked copy goes.
+        /// We can't modify compressed packages in place, so ask where to save the decompressed copy.
         /// </summary>
         private bool SaveUnpackedCopy(UPackageStream stream)
         {
@@ -335,7 +335,7 @@ namespace UEExplorer.UI.Forms
                     return false;
                 }
 
-                // The package itself is open too
+                // The package is open in the main window as well
                 using var fileStream = new FileStream(_FilePath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
                 fileStream.Seek(target.GetBufferPosition(), SeekOrigin.Begin);
                 fileStream.Write(newBuffer, 0, newBuffer.Length);

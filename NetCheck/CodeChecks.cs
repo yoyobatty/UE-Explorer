@@ -7,11 +7,11 @@ using System.Text.RegularExpressions;
 
 namespace NetCheck
 {
-    // Mistakes that have nothing to do with replication: mutators that cut off the ones after them, loops that hang the game
-    // and so on. UT2004's Tools/UScriptLint/uclint.py has the same checks, tests/test_code.py compares the two.
+    // Checks that are not related to replication, e.g. broken mutator chains and infinite loops.
+    // Tools/UScriptLint/uclint.py in the UT2004 repo implements the same checks. tests/test_code.py compares both.
     public partial class NetChecker
     {
-        // Functions that every mutator or game rule has to pass on to the next one
+        // Functions that mutators and game rules must pass on to the next one in the chain
         private static readonly HashSet<string> MutatorChain = new HashSet<string>
         {
             "mutate", "modifylogin", "notifylogout", "modifyplayer", "getdefaultweapon", "getinventoryclassoverride", "addmutator", "newrecommendcombo",
@@ -23,7 +23,7 @@ namespace NetCheck
             "addgamerules", "findplayerstart", "getrules", "handlerestartgame", "checkendgame", "checkscore", "overridepickupquery", "preventdeath",
             "preventsever", "scoreobjective", "scorekill", "criticalplayer", "netdamage"
         };
-        // A game rule that never answers False to these decides for everybody, that's allowed
+        // GameRules that never return False in these override the rest of the chain on purpose. Don't report those
         private static readonly HashSet<string> Decides = new HashSet<string> { "overridepickupquery", "preventdeath", "preventsever", "criticalplayer", "handlerestartgame" };
         private static readonly HashSet<string> WantSuper = new HashSet<string>
         {
@@ -34,7 +34,7 @@ namespace NetCheck
             "tick", "playertick", "postrender", "drawhud", "renderoverlays", "prerender", "rendertexture", "drawhudpassa", "drawhudpassb", "drawhudpassc",
             "drawhudpassd", "playercalcview", "calcview", "specialcalcview", "modetick", "weapontick", "postrender2d"
         };
-        // The console looks for commands in these
+        // Classes the console searches for exec functions
         private static readonly string[] HearsConsole =
         {
             "playercontroller", "pawn", "inventory", "hud", "interaction", "cheatmanager", "adminbase", "playerinput", "gameinfo", "console",
@@ -46,7 +46,7 @@ namespace NetCheck
         private static readonly Regex Walkers = Find_( @"\bforeach\s+(?:\w+\s*\.\s*)?(AllActors|DynamicActors|AllObjects)\s*\(" );
         private static readonly Regex Loads = Find_( @"\bDynamicLoadObject\s*\(" );
 
-        /// <summary>Finds mistakes that also matter offline. Works on its own, or after Check().</summary>
+        /// <summary>Runs the checks that also matter offline. Can be called without calling Check() first.</summary>
         public List<Finding> CheckCode( ICollection<ScriptClass> report )
         {
             foreach( var c in report ) if( !_Classes.ContainsKey( c.Name ) ) _Classes[c.Name] = c;
@@ -123,7 +123,7 @@ namespace NetCheck
             }
         }
 
-        /// <summary>There's an if around it, so maybe it doesn't happen every time.</summary>
+        /// <summary>Returns true if the call is inside a conditional block, i.e. it might not get executed every time.</summary>
         private static bool IsGuarded( string body, int at )
         {
             foreach( Match m in Find_( @"\b(if|case)\b" ).Matches( body ) )
@@ -134,7 +134,7 @@ namespace NetCheck
                 if( i >= body.Length || body[i] != '(' ) continue;
                 var flow = new Flow( body, true );
                 if( flow.Statement( m.Index, body.Length ).End > at ) return true;
-                // if( X ) return; in front of it counts too
+                // Early returns such as if( X ) return; count too
                 if( Find_( @"\breturn\b" ).IsMatch( body.Substring( m.Index, flow.Statement( m.Index, body.Length ).End - m.Index ) ) ) return true;
             }
             return false;
@@ -142,7 +142,7 @@ namespace NetCheck
 
         #region Loops
 
-        // State code runs until something like Sleep() holds it. A loop without one goes round until the engine gives up after 10 million times.
+        // State code runs until it hits a latent function. The engine aborts loops without one after 10 million iterations.
         private void CheckLoops( ScriptClass c, List<Finding> findings )
         {
             foreach( var state in c.Functions.Where( x => x.IsStateCode ) )
@@ -222,7 +222,7 @@ namespace NetCheck
             public int Start, From, To;
             public List<(string Test, bool Holds)> Around;
 
-            /// <summary>It ends by itself: a foreach, a for that counts, or a test on something that the loop changes.</summary>
+            /// <summary>Returns true if the loop terminates by itself (foreach, counting for, or a condition the body changes).</summary>
             public bool IsBounded( string t )
             {
                 if( Kind == "foreach" ) return true;
@@ -253,11 +253,11 @@ namespace NetCheck
                 .Select( m => m.Groups[1].Value ).Where( x => Flow.WaitsSometimes.Contains( x.ToLowerInvariant() ) ).Distinct( StringComparer.OrdinalIgnoreCase ).OrderBy( x => x, StringComparer.Ordinal );
         }
 
-        /// <summary>Goes through statements and says if every way through them waits for something or leaves.</summary>
+        /// <summary>Checks if every path through the statements hits a latent function or leaves the loop.</summary>
         private class Flow
         {
             private static readonly HashSet<string> Waits = new HashSet<string> { "sleep", "moveto", "finishrotation", "finishinterpolation" };
-            // MoveToward without a goal, WaitForLanding on the ground, FinishAnim when nothing plays. Those come back at once.
+            // These return immediately if there is nothing to wait for (no goal, already on the ground, no animation playing).
             public static readonly HashSet<string> WaitsSometimes = new HashSet<string> { "movetoward", "waitforlanding", "finishanim", "waittoseeenemy" };
             private static readonly Regex Exit = Find_( @"\b(break|return|goto|stop)\b|\b(gotostate|whattodonext|destroy)\s*\(" );
             private static readonly Regex Keyword = Find_( @"\G(if|while|for|foreach|switch|do|else)\b" );
@@ -282,7 +282,7 @@ namespace NetCheck
                 return i;
             }
 
-            /// <summary>The place after the bracket that closes the one at i.</summary>
+            /// <summary>Returns the index after the bracket that closes the one at @i.</summary>
             private static int Round( string t, int i, int end )
             {
                 for( int depth = 0; i < end; ++i )
@@ -307,7 +307,7 @@ namespace NetCheck
             private static bool IsWord( string t, int i, string word, int end ) => i + word.Length <= end && string.Compare( t, i, word, 0, word.Length, StringComparison.OrdinalIgnoreCase ) == 0
                 && (i + word.Length >= t.Length || !char.IsLetterOrDigit( t[i + word.Length] ) && t[i + word.Length] != '_');
 
-            /// <summary>MoveToward(X) does wait when X was tested first.</summary>
+            /// <summary>MoveToward(X) only waits if X was checked for None first.</summary>
             private bool HasGoal( string goal )
             {
                 goal = goal.Trim();
@@ -365,7 +365,7 @@ namespace NetCheck
                         int open = j, after = Round( t, open, end );
                         string test = Inside( t, open, after );
                         var yes = Under( test, true, after, end );
-                        // It went round too fast, so wait: if( Level.TimeSeconds - LastTime < 0.1 ) Sleep(0.1);
+                        // Runaway loop guard: if( Level.TimeSeconds - LastTime < 0.1 ) Sleep(0.1);
                         if( yes.Yields && Find_( @"\blevel\s*\.\s*timeseconds\s*-\s*\w+\s*<" ).IsMatch( test ) ) return (yes.End, true);
                         int k = Space( t, yes.End, end );
                         if( IsWord( t, k, "else", end ) )
@@ -373,7 +373,7 @@ namespace NetCheck
                             var no = Under( test, false, k + 4, end );
                             return (no.End, yes.Yields && no.Yields);
                         }
-                        // What comes after if( !Found ) { break; } only runs when it was found
+                        // Code after if( !Found ) { break; } only runs if we found something
                         if( Find_( @"\b(break|return|goto|stop)\b" ).IsMatch( t.Substring( open, yes.End - open ) ) ) _Guard = test;
                         return (yes.End, false);
                     }
@@ -437,7 +437,7 @@ namespace NetCheck
                 return yields;
             }
 
-            /// <summary>Does the way from i to the goto wait for something?</summary>
+            /// <summary>Returns true if there is a latent call between @i and the goto.</summary>
             public static bool PathYields( string t, bool weak, int i, int to )
             {
                 int end = t.Length;
@@ -485,7 +485,7 @@ namespace NetCheck
             public static List<string> NamesIn( string test ) => Find_( @"\b[A-Za-z_]\w*" ).Matches( test ).Cast<Match>().Select( m => m.Value )
                 .Where( x => !NotNames.Contains( x.ToLowerInvariant() ) ).Distinct( StringComparer.OrdinalIgnoreCase ).OrderBy( x => x, StringComparer.Ordinal ).ToList();
 
-            /// <summary>Does this code set one of these, count it up, or give it to a function?</summary>
+            /// <summary>Returns true if this code assigns, increments, or passes one of these variables.</summary>
             public static bool Changes( List<string> names, string code ) => names.Any( x =>
                 Find_( $@"\b{x}\s*(\[[^\]]*\]\s*)?(=(?!=)|\+\+|--|[-+*/]=)|(\+\+|--)\s*{x}\b|\b{x}\s*\.\s*(remove|insert|length\s*=)|[(,]\s*{x}\s*[,)]" ).IsMatch( code )
                 || Find_( $@"\b{x}\s*(\[[^\]]*\]\s*)?\.\s*\w+\s*\(" ).IsMatch( code ) );
@@ -496,7 +496,7 @@ namespace NetCheck
 
         private static readonly Regex Begin = Find_( @"^begin\s+object\b(.*)" ), Assign = Find_( @"^(\w+)\s*(?:[(\[]\s*\d*\s*[)\]])?\s*=\s*(.*)$" );
 
-        /// <summary>UProperty::ImportText takes what it can read and says nothing about the rest, and UCC doesn't look at that either.</summary>
+        /// <summary>UProperty::ImportText ignores anything it cannot parse, and UCC does not warn about it.</summary>
         private void CheckDefaults( ScriptClass c, List<Finding> findings )
         {
             var objects = new Stack<ScriptClass>();
@@ -524,7 +524,7 @@ namespace NetCheck
                 var declared = Chain( owner ).FirstOrDefault( x => x.Declared.Types.ContainsKey( name.ToLowerInvariant() ) );
                 if( declared == null ) continue;
                 string kind = declared.Declared.Types[name.ToLowerInvariant()];
-                // Two classes can both have an enum with this name
+                // Different classes can declare enums with the same name
                 var values = Chain( owner ).Concat( Chain( declared ) ).Select( x => x.Declared.Enums.TryGetValue( kind, out var e ) ? e : null ).FirstOrDefault( x => x != null );
                 bool isConst = Chain( owner ).Any( x => x.Declared.Consts.Contains( value.ToLowerInvariant() ) );
                 string problem = WrongDefault( kind, values, name, value, out string fix );
@@ -591,7 +591,7 @@ namespace NetCheck
             return null;
         }
 
-        /// <summary>The way ReadToken in UnProp.cpp does it: something in quotes, a word, or one other character.</summary>
+        /// <summary>Tokenizes the same way as ReadToken in UnProp.cpp.</summary>
         private static void ReadToken( string value, out string token, out string rest )
         {
             var m = Regex.Match( value, "^\"([^\"]*)\"?|^[A-Za-z0-9][A-Za-z0-9_\\-]*|^." );
@@ -604,7 +604,7 @@ namespace NetCheck
 
     public class Declarations
     {
-        /// <summary>Lower case names and types. The type of an array is what's in it.</summary>
+        /// <summary>Maps lower case variable names to types. For arrays, we store the element type.</summary>
         public Dictionary<string, string> Types = new Dictionary<string, string>();
         public Dictionary<string, HashSet<string>> Enums = new Dictionary<string, HashSet<string>>();
         public HashSet<string> Consts = new HashSet<string>();
